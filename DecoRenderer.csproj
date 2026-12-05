@@ -1,0 +1,76 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    UMM 빌드(기본):    dotnet build -c Release
+    멜론로더 빌드:     dotnet build -c Release -p:Loader=Melon
+    게임 경로가 다르면: -p:GameDir="D:/SteamLibrary/steamapps/common/A Dance of Fire and Ice"
+    빌드가 끝나면 게임의 Mods/DecoRenderer(UMM) 또는 Mods(멜론)로 복사한다. 복사를 끄려면 -p:Deploy=false
+  -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.1</TargetFramework>
+    <AssemblyName>DecoRenderer</AssemblyName>
+    <RootNamespace>DecoRenderer</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <GenerateAssemblyInfo>false</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <DebugType>none</DebugType>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <NoWarn>$(NoWarn);MSB3277</NoWarn>
+    <GameDir Condition="'$(GameDir)' == ''">D:/SteamLibrary/steamapps/common/A Dance of Fire and Ice</GameDir>
+    <GameManaged>$(GameDir)/A Dance of Fire and Ice_Data/Managed</GameManaged>
+    <Deploy Condition="'$(Deploy)' == ''">true</Deploy>
+    <Loader Condition="'$(Loader)' == ''">UMM</Loader>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(Loader)' == 'UMM'">
+    <DefineConstants>$(DefineConstants);UMM</DefineConstants>
+    <OutputPath>bin/UMM/</OutputPath>
+    <IntermediateOutputPath>obj/UMM/</IntermediateOutputPath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Loader)' == 'Melon'">
+    <DefineConstants>$(DefineConstants);MELON</DefineConstants>
+    <OutputPath>bin/Melon/</OutputPath>
+    <IntermediateOutputPath>obj/Melon/</IntermediateOutputPath>
+    <!-- 멜론로더 DLL 위치. 게임 폴더에 MelonLoader가 없으면 MelonDir로 따로 준다. -->
+    <MelonDir Condition="'$(MelonDir)' == '' And Exists('$(GameDir)/MelonLoader/net35/MelonLoader.dll')">$(GameDir)/MelonLoader/net35</MelonDir>
+    <MelonDir Condition="'$(MelonDir)' == ''">C:/Program Files (x86)/Steam/steamapps/common/A Dance of Fire and Ice/MelonLoader/net35</MelonDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="src/**/*.cs" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Reference Include="Assembly-CSharp"><HintPath>$(GameManaged)/Assembly-CSharp.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine"><HintPath>$(GameManaged)/UnityEngine.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(GameManaged)/UnityEngine.CoreModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.IMGUIModule"><HintPath>$(GameManaged)/UnityEngine.IMGUIModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.InputLegacyModule"><HintPath>$(GameManaged)/UnityEngine.InputLegacyModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.SpriteMaskModule"><HintPath>$(GameManaged)/UnityEngine.SpriteMaskModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.Physics2DModule"><HintPath>$(GameManaged)/UnityEngine.Physics2DModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="RDTools"><HintPath>$(GameManaged)/RDTools.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="DOTween"><HintPath>$(GameManaged)/DOTween.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <ItemGroup Condition="'$(Loader)' == 'UMM'">
+    <Reference Include="UnityModManager"><HintPath>$(GameDir)/UnityModManager/UnityModManager.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(GameDir)/UnityModManager/0Harmony.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+  <ItemGroup Condition="'$(Loader)' == 'Melon'">
+    <Reference Include="MelonLoader"><HintPath>$(MelonDir)/MelonLoader.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(MelonDir)/0Harmony.dll</HintPath><Private>false</Private></Reference>
+  </ItemGroup>
+
+  <Target Name="DeployUmm" AfterTargets="Build" Condition="'$(Loader)' == 'UMM' And '$(Deploy)' == 'true' And Exists('$(GameDir)/Mods')">
+    <MakeDir Directories="$(GameDir)/Mods/DecoRenderer" />
+    <Copy SourceFiles="$(OutputPath)DecoRenderer.dll;Info.json" DestinationFolder="$(GameDir)/Mods/DecoRenderer" />
+    <Message Importance="high" Text="UMM 모드 복사: $(GameDir)/Mods/DecoRenderer" />
+  </Target>
+  <Target Name="DeployMelon" AfterTargets="Build" Condition="'$(Loader)' == 'Melon' And '$(Deploy)' == 'true' And '$(MelonGameDir)' != '' And Exists('$(MelonGameDir)/Mods')">
+    <Copy SourceFiles="$(OutputPath)DecoRenderer.dll" DestinationFolder="$(MelonGameDir)/Mods" />
+    <Message Importance="high" Text="멜론 모드 복사: $(MelonGameDir)/Mods" />
+  </Target>
+
+</Project>

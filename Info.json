@@ -1,0 +1,10 @@
+{
+  "Id": "DecoRenderer",
+  "DisplayName": "Deco Renderer",
+  "Author": "MAIJEUN",
+  "Version": "0.0.1",
+  "ManagerVersion": "0.22.14.0",
+  "AssemblyName": "DecoRenderer.dll",
+  "EntryMethod": "DecoRenderer.UmmEntry.Load",
+  "HomePage": "https://github.com/MAIJEUN/DecoRenderer"
+}

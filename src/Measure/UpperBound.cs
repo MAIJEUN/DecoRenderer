@@ -29,8 +29,6 @@ namespace DecoRenderer
         static readonly List<(Renderer r, bool was)> hiddenRenderers = new List<(Renderer, bool)>();
         public static int TileObjectCount;
 
-        static AccessTools.FieldRef<scrVisualDecoration, Behaviour> blendRef;
-
         public static void Patch(HarmonyLib.Harmony h)
         {
             var self = typeof(UpperBound);
@@ -44,29 +42,10 @@ namespace DecoRenderer
                 prefix: new HarmonyMethod(self, nameof(MovePrefix)));
             h.Patch(AccessTools.Method(typeof(scrVisualDecoration), nameof(scrVisualDecoration.SetVisible)),
                 postfix: new HarmonyMethod(self, nameof(SetVisiblePostfix)));
-
-            var f = AccessTools.Field(typeof(scrVisualDecoration), "blendModeEffect");
-            if (f != null && typeof(Behaviour).IsAssignableFrom(f.FieldType))
-                blendRef = AccessTools.FieldRefAccess<scrVisualDecoration, Behaviour>(f);
         }
 
-        /// <summary>장식이 "시제품이 맡을 수 있는" 조건을 만족하는지. 마스크·마스크 대상·특수 블렌드·반복 타일·필터·바닥 붙음·행성 따라감은 뺀다.</summary>
-        static bool IsEligible(scrVisualDecoration d) => Ineligible(d) == null;
-
-        /// <summary>맡을 수 없는 이유. 맡을 수 있으면 null.</summary>
-        static string Ineligible(scrVisualDecoration d)
-        {
-            if (d.isMask()) return "마스크";
-            if (d.spriteRenderer == null) return "렌더러없음";
-            if (d.spriteRenderer.maskInteraction != SpriteMaskInteraction.None) return "마스크대상";
-            if (blendRef != null) { var b = blendRef(d); if (b != null && b.enabled) return "특수블렌드"; }
-            if (d.repeatX != 1f || d.repeatY != 1f) return "반복타일";
-            if (d.stickToFloor) return "바닥붙음";
-            if (d.followPlanet != null) return "행성따라감";
-            var cfp = d.cfpCache;
-            if (cfp != null) foreach (var m in cfp) if (m != null) return "필터";
-            return null;
-        }
+        /// <summary>맡을 수 없는 이유. 맡을 수 있으면 null. 규칙은 렌더러 입장 심사와 같다.</summary>
+        static string Ineligible(scrVisualDecoration d) => Admission.Basic(d);
 
         /// <summary>마지막 판에서 안 끈 장식의 이유별 개수(로그용).</summary>
         public static string LastBreakdown = "";

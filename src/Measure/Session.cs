@@ -93,7 +93,7 @@ namespace DecoRenderer
             count++;
         }
 
-        static string LevelName()
+        internal static string LevelName()
         {
             try
             {
@@ -144,6 +144,7 @@ namespace DecoRenderer
             startedAt = DateTime.Now;
             count = 0;
             active = true;
+            if (Mod.Settings.PlanLog) RenderPlan.Run(level);   // 장식을 끄기 전, 원래 상태에서 계획한다
             UpperBound.Begin(mode, tilesOff, out ownedCount, out totalVisual, out totalDecos);
             tilesHidden = 0; floorCount = 0;
             if (tilesOff) tilesHidden = TileHide.Begin(out floorCount);

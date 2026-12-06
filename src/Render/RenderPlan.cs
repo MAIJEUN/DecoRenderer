@@ -1,0 +1,235 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using UnityEngine;
+
+namespace DecoRenderer
+{
+    /// <summary>
+    /// 1b: 맵을 열 때 할 계획(입장 심사 → 정적 표 → 정렬 계획)을 만들고 결과를 기록한다. 아직 그리지 않는다.
+    /// </summary>
+    internal static class RenderPlan
+    {
+        public const int MapThreshold = 2000;
+
+        public static readonly List<string> LastSummary = new List<string>();
+
+        public static void Run(string level)
+        {
+            var lines = new List<string>();
+            try { Build(level, lines); }
+            catch (Exception e)
+            {
+                Log.Error("계획 만들기", e);
+                lines.Add("실패: " + e.Message);
+            }
+            LastSummary.Clear();
+            LastSummary.AddRange(lines.Take(8));
+            foreach (var l in lines) Log.Info("[계획] " + l);
+            try
+            {
+                var dir = Path.Combine(Mod.Dir, "plan-log");
+                Directory.CreateDirectory(dir);
+                var safe = new string(level.Select(ch => Path.GetInvalidFileNameChars().Contains(ch) || ch == '/' ? '_' : ch).ToArray());
+                File.WriteAllLines(Path.Combine(dir, DateTime.Now.ToString("yyyyMMdd-HHmmss") + "_" + safe + ".txt"), lines);
+            }
+            catch (Exception e) { Log.Error("계획 기록 쓰기", e); }
+        }
+
+        static void Build(string level, List<string> o)
+        {
+            var mgr = scrDecorationManager.instance;
+            if (mgr == null || mgr.allDecorations == null) { o.Add("장식 매니저 없음"); return; }
+            var sw = Stopwatch.StartNew();
+            ShaderBundle.Load();
+
+            // ---- 입장 심사 ----
+            var adm = new Admission(mgr);
+            long tAdm0 = sw.ElapsedMilliseconds;
+            var owned = new List<scrVisualDecoration>();
+            var ownedSet = new HashSet<scrDecoration>();
+            var reasons = new Dictionary<string, int>();
+            int visual = 0;
+            foreach (var d in mgr.allDecorations)
+            {
+                if (d == null) continue;
+                if (d is scrVisualDecoration) visual++;
+                var why = adm.Reason(d);
+                if (why == null) { owned.Add((scrVisualDecoration)d); ownedSet.Add(d); }
+                else { reasons.TryGetValue(why, out int c); reasons[why] = c + 1; }
+            }
+            long tAdm = sw.ElapsedMilliseconds;
+
+            // ---- 정렬 계획 ----
+            var ownedRenderers = new List<Renderer>(owned.Count);
+            var skip = new HashSet<Renderer>();
+            foreach (var v in owned)
+            {
+                ownedRenderers.Add(v.spriteRenderer);
+                if (v.spriteMask != null) skip.Add(v.spriteMask);
+                if (v.meshRendererObj != null)
+                    foreach (var r in v.meshRendererObj.GetComponentsInChildren<Renderer>(true)) skip.Add(r);
+            }
+            Camera cam = null;
+            var ctrl = scrController.instance;
+            if (ctrl != null && ctrl.camy != null) cam = ctrl.camy.camobj;
+            if (cam == null) cam = Camera.main;
+            var sort = new SortPlan();
+            sort.Build(ownedRenderers, skip, cam);
+            long tSort = sw.ElapsedMilliseconds;
+
+            int finalOwned = owned.Count - sort.Demoted.Count;
+            var finalSet = new HashSet<scrDecoration>();
+            for (int i = 0; i < owned.Count; i++) if (!sort.Demoted.Contains(i)) finalSet.Add(owned[i]);
+
+            // ---- 정적 표 요약 (1c 아틀라스 준비) ----
+            var texIds = new HashSet<int>();
+            var spriteIds = new HashSet<int>();
+            long area = 0; int maxSide = 0, oversized = 0, noSprite = 0, pointSampled = 0, hiddenNow = 0;
+            foreach (var v in owned)
+            {
+                var sp = v.spriteRenderer.sprite;
+                if (!v.smoothing) pointSampled++;
+                if (!v.spriteRenderer.enabled) hiddenNow++;
+                if (sp == null) { noSprite++; continue; }
+                if (sp.texture != null) texIds.Add(sp.texture.GetInstanceID());
+                if (!spriteIds.Add(sp.GetInstanceID())) continue;
+                var rc = sp.textureRect;
+                int w = Mathf.CeilToInt(rc.width), h = Mathf.CeilToInt(rc.height);
+                maxSide = Math.Max(maxSide, Math.Max(w, h));
+                if (w > 4092 || h > 4092) { oversized++; continue; }
+                area += (long)(w + 4) * (h + 4);
+            }
+            int pages = (int)Math.Ceiling(area / (4096.0 * 4096.0 * 0.85));
+            int customSprites = mgr.imageHolder != null && mgr.imageHolder.customSprites != null ? mgr.imageHolder.customSprites.Count : -1;
+
+            // ---- 이동 이벤트 ----
+            int evAll = 0, evMixed = 0, evNone = 0, evEmpty = 0;
+            var instant = new Dictionary<string, int>();
+            void Inst(string k) { instant.TryGetValue(k, out int c); instant[k] = c + 1; }
+            foreach (var mv in adm.MoveEvents)
+            {
+                var t = adm.Targets(mv);
+                if (t.Count == 0) { evEmpty++; continue; }
+                int mine = 0;
+                foreach (var d in t) if (finalSet.Contains(d)) mine++;
+                if (mine == 0) { evNone++; continue; }
+                if (mine == t.Count) evAll++; else evMixed++;
+                if (mv.visibleUsed) Inst("visible");
+                if (mv.depthUsed) Inst("depth");
+                if (mv.imageFilenameUsed) Inst("이미지");
+                if (mv.originalSizeUsed) Inst("원본크기");
+                if (mv.cropPivotOffsetUsed) Inst("크롭");
+                if (mv.smoothingUsed) Inst("smoothing");
+                if (mv.movementTypeUsed) Inst("배치종류");
+                if (mv.parallaxUsed) Inst("시차배율");
+            }
+            // ---- 텍스처 방식 판단용: 그리는 순서에서 텍스처가 바뀌는 횟수, 크기 분포, 원본 형식 ----
+            int texRuns = 0, hybridRuns = 0;
+            foreach (var seg in sort.Segments)
+            {
+                int prev = int.MinValue, prevH = int.MinValue;
+                for (int k = seg.start; k < seg.start + seg.count; k++)
+                {
+                    var sp = owned[sort.DrawOrder[k]].spriteRenderer.sprite;
+                    var tex = sp != null ? sp.texture : null;
+                    int id = tex != null ? tex.GetInstanceID() : 0;
+                    int idH = tex != null && Math.Max(tex.width, tex.height) <= 2048 ? 1 : id;   // 2048 이하는 쪽 배열 하나에 들어간다고 가정
+                    if (id != prev) { texRuns++; prev = id; }
+                    if (idH != prevH) { hybridRuns++; prevH = idH; }
+                }
+            }
+            var buckets = new[] { 256, 1024, 2048, 4096, int.MaxValue };
+            var bCount = new int[buckets.Length]; var bPix = new double[buckets.Length];
+            var formats = new Dictionary<string, int>();
+            int withMips = 0; long origBytes = 0;
+            var texSeen = new HashSet<int>();
+            foreach (var v in owned)
+            {
+                var sp = v.spriteRenderer.sprite;
+                var tex = sp != null ? sp.texture : null;
+                if (tex == null || !texSeen.Add(tex.GetInstanceID())) continue;
+                int side = Math.Max(tex.width, tex.height);
+                int bi = 0; while (side > buckets[bi]) bi++;
+                bCount[bi]++; bPix[bi] += (double)tex.width * tex.height / 1e6;
+                string f = tex.format + (tex.mipmapCount > 1 ? "+mip" : "") + "/" + tex.filterMode;
+                formats.TryGetValue(f, out int c); formats[f] = c + 1;
+                if (tex.mipmapCount > 1) withMips++;
+                origBytes += UnityEngine.Profiling.Profiler.GetRuntimeMemorySizeLong(tex);
+            }
+            var imgTargets = new HashSet<string>();
+            foreach (var mv in adm.MoveEvents)
+                if (mv.imageFilenameUsed && mv.targetImageFilename != null)
+                    foreach (var d in adm.Targets(mv)) if (finalSet.Contains(d)) { imgTargets.Add(mv.targetImageFilename); break; }
+
+            long tTotal = sw.ElapsedMilliseconds;
+
+            // ---- 정리 ----
+            string verdict = adm.ForeignPatches.Count > 0 ? "원래 경로 (다른 모드가 장식 메서드를 패치함)"
+                : finalOwned < MapThreshold ? $"원래 경로 (맡을 장식 {finalOwned} < {MapThreshold})"
+                : "GPU 경로";
+            int s1 = 0, s10 = 0, s100 = 0, sBig = 0, maxSeg = 0;
+            foreach (var s in sort.Segments)
+            {
+                if (s.count == 1) s1++; else if (s.count < 10) s10++; else if (s.count < 100) s100++; else sBig++;
+                maxSeg = Math.Max(maxSeg, s.count);
+            }
+            o.Add($"맵 {level}: 판정 {verdict}");
+            o.Add($"장식 {mgr.allDecorations.Count}개 (이미지 {visual}), 심사 통과 {owned.Count}, 동점으로 내림 {sort.Demoted.Count}, 최종 맡음 {finalOwned}");
+            o.Add($"구간 렌더러 {sort.Segments.Count}개 (크기 1: {s1}, 2~9: {s10}, 10~99: {s100}, 100+: {sBig}, 최대 {maxSeg})");
+            o.Add($"동점 구간: 동점 없는 키로 해결 {sort.RunsTiedFree}, 셰이더 순서 가정에 기댐 {sort.RunsShaderDependent} ({sort.ShaderNote}, 우리 셰이더 ID {sort.SegShaderId})");
+            o.Add($"아틀라스 예상: 이미지 {spriteIds.Count}개 / 텍스처 {texIds.Count}개, 4096 쪽 {pages}장 (~{pages * 64}MB), 가장 큰 변 {maxSide}, 4092 초과 {oversized}, 스프라이트 없음 {noSprite}, 맵 이미지 목록 {customSprites}");
+            o.Add($"이동 이벤트 {adm.MoveEvents.Count}개: 대상 전부 맡음 {evAll}, 섞임 {evMixed}, 안 맡음 {evNone}, 대상 없음 {evEmpty}");
+            o.Add("맡은 장식에 닿는 즉시 속성: " + Join(instant));
+            o.Add($"텍스처 바뀜(그리기 수): 원본 텍스처 그대로 {texRuns}, 2048 이하만 쪽 배열 {hybridRuns}, 구간 {sort.Segments.Count}");
+            {
+                var names = new[] { "~256", "~1024", "~2048", "~4096", "4096+" };
+                var parts = new List<string>();
+                for (int i = 0; i < buckets.Length; i++) parts.Add($"{names[i]} {bCount[i]}개/{bPix[i]:0.#}MP");
+                o.Add($"텍스처 크기: {string.Join(", ", parts)}; 밉맵 있음 {withMips}, 원본 메모리 {origBytes / 1048576}MB");
+            }
+            o.Add("텍스처 형식: " + Join(formats));
+            o.Add($"곡 중 바뀌어 들어올 이미지 {imgTargets.Count}개 (지금 쓰는 {spriteIds.Count}개 외 포함)");
+            o.Add($"맡은 장식 중 점 샘플링 {pointSampled}, 지금 꺼져 있음 {hiddenNow}");
+            o.Add("제외 이유: " + Join(reasons));
+            if (adm.ForeignPatches.Count > 0) o.Add("다른 모드 패치: " + string.Join(", ", adm.ForeignPatches));
+            o.Add($"카메라 {sort.Cameras}대, 정렬 대상 렌더러 {sort.Renderers}개, 내림 반복 {sort.DemoteIterations}회");
+            o.Add($"걸린 시간: 심사 {tAdm}ms (이벤트·필터 수집 {tAdm0}ms 포함), 정렬 {tSort - tAdm}ms, 전체 {tTotal}ms");
+
+            // 정렬층별 맡은 수(상위)와 내린 장식의 동점 상대 예시
+            var byLayer = new Dictionary<string, int>();
+            foreach (var s in sort.Segments)
+            {
+                string k = SortingLayer.IDToName(s.sortLayerId);
+                byLayer.TryGetValue(k, out int c); byLayer[k] = c + s.count;
+            }
+            o.Add("정렬층별 맡은 수: " + Join(byLayer));
+            int shown = 0;
+            for (int i = 0; i < sort.Entries.Count && shown < 10; i++)
+            {
+                var en = sort.Entries[i];
+                if (!en.demoted) continue;
+                // 바로 옆의 맡지 않은 동점 렌더러
+                string other = "";
+                for (int j = i - 1; j <= i + 1; j += 2)
+                {
+                    if (j < 0 || j >= sort.Entries.Count) continue;
+                    var b = sort.Entries[j];
+                    if (b.owned >= 0) continue;
+                    if (b.sortLayer == en.sortLayer && b.order == en.order && b.queue == en.queue && b.dist == en.dist)
+                        other = $"{b.r.GetType().Name} '{b.r.name}' 셰이더 {(b.r.sharedMaterial != null && b.r.sharedMaterial.shader != null ? b.r.sharedMaterial.shader.name : "-")}";
+                }
+                o.Add($"  내림 예: '{en.r.name}' 층 {SortingLayer.IDToName(en.r.sortingLayerID)} 순서 {en.order} 거리 {en.dist:0.###}, 이웃: {other}");
+                shown++;
+            }
+        }
+
+        static string Join(Dictionary<string, int> d)
+        {
+            if (d.Count == 0) return "없음";
+            return string.Join(", ", d.OrderByDescending(kv => kv.Value).Select(kv => kv.Key + " " + kv.Value));
+        }
+    }
+}

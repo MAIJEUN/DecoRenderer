@@ -32,6 +32,8 @@ namespace DecoRenderer
         public bool Abba = true;
         /// <summary>곡 시작 뒤 이 초만큼은 요약에서 뺀다(곡 시작 끊김).</summary>
         public float WarmupSeconds = 1f;
+        /// <summary>판이 시작될 때 렌더러 계획(1b)을 만들어 plan-log에 남긴다.</summary>
+        public bool PlanLog = true;
 
         string path;
 
@@ -53,6 +55,7 @@ namespace DecoRenderer
                 if (kv.TryGetValue("LogFps", out var v)) bool.TryParse(v, out s.LogFps);
                 if (kv.TryGetValue("Abba", out v)) bool.TryParse(v, out s.Abba);
                 if (kv.TryGetValue("Tiles", out v)) bool.TryParse(v, out s.Tiles);
+                if (kv.TryGetValue("PlanLog", out v)) bool.TryParse(v, out s.PlanLog);
                 if (kv.TryGetValue("Mode", out v) && Enum.TryParse(v, true, out UpperMode m)) s.Mode = m;
                 if (kv.TryGetValue("WarmupSeconds", out v)) float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out s.WarmupSeconds);
             }
@@ -71,6 +74,7 @@ namespace DecoRenderer
                     "Mode=" + Mode,
                     "Abba=" + Abba,
                     "Tiles=" + Tiles,
+                    "PlanLog=" + PlanLog,
                     "WarmupSeconds=" + WarmupSeconds.ToString(CultureInfo.InvariantCulture),
                 });
             }

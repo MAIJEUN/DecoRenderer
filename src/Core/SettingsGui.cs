@@ -37,6 +37,14 @@ namespace DecoRenderer
             bool on = GUILayout.Toggle(RenderTest.Running, " 1a 연결 시험: 화면 가운데에 GPU 사각형 64개 그리기");
             if (on != RenderTest.Running) RenderTest.SetEnabled(on);
             if (ShaderBundle.Error != null) GUILayout.Label("<color=#ff7777>셰이더 번들: " + ShaderBundle.Error + "</color>");
+            var s = Mod.Settings;
+            GUILayout.BeginHorizontal();
+            s.PlanLog = GUILayout.Toggle(s.PlanLog, " 1b 계획 기록: 판이 시작될 때 맡을 장식·구간을 분석해 plan-log에 남기기 (그리지는 않음)");
+            var mgr = scrDecorationManager.instance;
+            if (mgr != null && mgr.allDecorations != null && mgr.allDecorations.Count > 0 && GUILayout.Button("지금 분석", GUILayout.Width(100)))
+                RenderPlan.Run(Session.LevelName());
+            GUILayout.EndHorizontal();
+            foreach (var line in RenderPlan.LastSummary) GUILayout.Label("  " + line);
         }
 
         public static void Draw()

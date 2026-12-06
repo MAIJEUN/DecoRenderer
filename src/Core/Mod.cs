@@ -48,6 +48,7 @@ namespace DecoRenderer
             Session.Abort();
             UpperBound.End();
             TileHide.End();
+            RenderTest.SetEnabled(false);
             if (runnerObj != null) UnityEngine.Object.Destroy(runnerObj);
             runnerObj = null;
             Unpatch();

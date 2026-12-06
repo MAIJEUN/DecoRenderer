@@ -31,6 +31,14 @@ namespace DecoRenderer
             GUILayout.EndHorizontal();
         }
 
+        static void DrawRenderTest()
+        {
+            GUILayout.Label("<b>렌더러 (개발 중)</b>");
+            bool on = GUILayout.Toggle(RenderTest.Running, " 1a 연결 시험: 화면 가운데에 GPU 사각형 64개 그리기");
+            if (on != RenderTest.Running) RenderTest.SetEnabled(on);
+            if (ShaderBundle.Error != null) GUILayout.Label("<color=#ff7777>셰이더 번들: " + ShaderBundle.Error + "</color>");
+        }
+
         public static void Draw()
         {
             var s = Mod.Settings;
@@ -51,6 +59,7 @@ namespace DecoRenderer
             else
                 GUILayout.Label($"다음 판: <b>켬 ({onName})</b>");
             DrawHalfRes();
+            DrawRenderTest();
             if (Session.Recent.Count > 0)
             {
                 GUILayout.Label("<b>최근 판</b>");

@@ -1,0 +1,31 @@
+// 장식 상태 계산. 1a는 연결 시험용 커널만 있다.
+#pragma kernel TestGrid
+#include "DecoCommon.hlsl"
+
+RWStructuredBuffer<DecoInst> _DecoOut;
+uint   _DecoCount;
+float4 _TestParams;   // xy 중심(월드), z 시간(초), w 사각형 크기
+
+[numthreads(64, 1, 1)]
+void TestGrid(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _DecoCount) return;
+    uint side = (uint)ceil(sqrt((float)_DecoCount));
+    float2 cell = float2(i % side, i / side) - (side - 1) * 0.5;
+    float size = _TestParams.w;
+    float a = _TestParams.z + i * 0.05;
+    float2 ax = float2(cos(a), sin(a)) * size;
+    float2 ay = float2(-sin(a), cos(a)) * size;
+    float2 center = _TestParams.xy + cell * size * 1.5;
+
+    DecoInst o;
+    o.axisX = ax;
+    o.axisY = ay;
+    o.origin = center - (ax + ay) * 0.5;
+    o.z = 0;
+    o.flags = DECO_VISIBLE | ((i & 1u) ? DECO_POINT : 0u) | ((i % 2u) << 8);
+    o.color = float4(0.5 + 0.5 * sin(a), 0.5 + 0.5 * sin(a + 2.1), 0.5 + 0.5 * sin(a + 4.2), 0.85);
+    o.uvRect = float4(0, 0, 1, 1);
+    _DecoOut[i] = o;
+}

@@ -32,6 +32,9 @@ Shader "DecoRenderer/DecoDraw"
             Texture2DArray _DecoAtlas;
         #endif
             SamplerState linear_clamp_sampler;
+        #if DECO_SINGLE
+            SamplerState linear_repeat_sampler;
+        #endif
 
             struct v2f
             {
@@ -73,10 +76,14 @@ Shader "DecoRenderer/DecoDraw"
                 float2 ht = 0.5 * _DecoTexel.xy;
                 float2 lo = min(i.rect.xy, i.rect.xy + i.rect.zw) + ht;
                 float2 hi = max(i.rect.xy, i.rect.xy + i.rect.zw) - ht;
-                uv = clamp(uv, lo, hi);
             #if DECO_SINGLE
-                float4 t = _DecoTex.SampleLevel(linear_clamp_sampler, uv, 0);
+                // 반복 타일(Sprites/Tile의 uv × 반복): 텍스처가 Repeat인 축은 자르지 않고 하드웨어 감싸기로 읽는다.
+                // 그 축의 rect는 반복을 곱한 범위라 자르면 안 된다. 원본 텍스처 경로만 이 비트를 쓴다.
+                bool wu = (i.flags & DECO_WRAPU) != 0u, wv = (i.flags & DECO_WRAPV) != 0u;
+                uv = float2(wu ? uv.x : clamp(uv.x, lo.x, hi.x), wv ? uv.y : clamp(uv.y, lo.y, hi.y));
+                float4 t = (wu || wv) ? _DecoTex.SampleLevel(linear_repeat_sampler, uv, 0) : _DecoTex.SampleLevel(linear_clamp_sampler, uv, 0);
             #else
+                uv = clamp(uv, lo, hi);
                 float4 t = _DecoAtlas.SampleLevel(linear_clamp_sampler, float3(uv, (float)DECO_PAGE(i.flags)), 0);
             #endif
                 float4 col = t * i.color;

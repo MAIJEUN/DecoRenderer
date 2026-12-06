@@ -17,5 +17,7 @@ namespace DecoRenderer
 
         public const int Stride = 64;
         public const uint Visible = 1u, Point = 2u;
+        /// <summary>원본 텍스처의 wrapModeU/V가 Repeat: 그리기 셰이더가 그 축을 감싸서 읽는다(원본 텍스처 경로만).</summary>
+        public const uint WrapU = 64u, WrapV = 128u;
     }
 }

@@ -65,12 +65,28 @@ namespace DecoRenderer
         {
             int w = Screen.width, h = Screen.height;
             var cams = Camera.allCameras;
-            Array.Sort(cams, (a, b) => a.depth.CompareTo(b.depth));
+            var order = new Dictionary<Camera, int>();
+            for (int i = 0; i < cams.Length; i++) order[cams[i]] = i;
+            Array.Sort(cams, (a, b) => a.depth != b.depth ? a.depth.CompareTo(b.depth) : order[a].CompareTo(order[b]));   // 같은 깊이는 원래 순서 그대로
             var rt = RenderTexture.GetTemporary(w, h, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.Default, Mathf.Max(1, QualitySettings.antiAliasing));
             Texture2D o1 = null, us = null, o2 = null;
             var filters = new List<MonoBehaviour>();
+            // 자기 렌더 텍스처에 그리는 카메라(배경 카메라 등)는 색을 지우지 않으면 그릴 때마다 쌓인다(잔상 효과).
+            // 세 번 그리는 비교가 서로 다른 출발점에서 시작하지 않도록 지금 내용을 떠 두고, 매번 되돌린 뒤 그린다. 끝나면 원래대로 돌려 게임의 다음 프레임도 건드리지 않는다.
+            var snaps = new List<KeyValuePair<RenderTexture, RenderTexture>>();
             try
             {
+                foreach (var cam in cams)
+                {
+                    var t = cam != null ? cam.targetTexture : null;
+                    if (t == null || !t.IsCreated()) continue;
+                    bool dup = false;
+                    foreach (var s in snaps) if (s.Key == t) dup = true;
+                    if (dup) continue;
+                    var copy = RenderTexture.GetTemporary(t.descriptor);
+                    Graphics.CopyTexture(t, copy);
+                    snaps.Add(new KeyValuePair<RenderTexture, RenderTexture>(t, copy));
+                }
                 foreach (var cam in cams)
                 {
                     if (cam == null) continue;
@@ -78,13 +94,14 @@ namespace DecoRenderer
                         if (mb != null && mb.enabled && HasRenderImage(mb.GetType())) { mb.enabled = false; filters.Add(mb); }
                 }
                 // 필터를 끈 직후 첫 렌더에는 아직 필터가 걸린다: 한 번 버리고 잰다.
-                UnityEngine.Object.Destroy(Capture(cams, rt, false));
-                o1 = Capture(cams, rt, false);
-                us = Capture(cams, rt, true);
-                o2 = Capture(cams, rt, false);
+                UnityEngine.Object.Destroy(Capture(cams, rt, false, snaps));
+                o1 = Capture(cams, rt, false, snaps);
+                us = Capture(cams, rt, true, snaps);
+                o2 = Capture(cams, rt, false, snaps);
             }
             finally
             {
+                foreach (var s in snaps) { if (s.Key != null) Graphics.CopyTexture(s.Value, s.Key); RenderTexture.ReleaseTemporary(s.Value); }
                 foreach (var mb in filters) if (mb != null) mb.enabled = true;
                 ApplyShow();
                 RenderTexture.ReleaseTemporary(rt);
@@ -124,14 +141,15 @@ namespace DecoRenderer
             string where = bad > 0 ? $", 범위 ({x0},{h - 1 - y1})-({x1},{h - 1 - y0})" : "";
             string saved = "";
             // 처음 한 장과 불합격 프레임(최대 4장)은 그림으로 남긴다
-            if (fdIndex == 1 || (judged && !pass && fdSaved < 4))
+            // 판정 못 한 프레임도 흔들리지 않은 픽셀에서 기준을 넘으면 그림과 원인 장식을 남긴다(노이즈인지 실제 차이인지 보려고)
+            if (fdIndex == 1 || (!pass && fdSaved < 4))
             {
                 fdSaved++;
                 saved = ", 그림 " + SaveDiff(o1, us, mask, w, h, song);
             }
             Log.Info($"[화면 비교] #{fdIndex} 곡 {song:0.00}초 {w}x{h} 카메라 {cams.Length}: {DiffThreshold}/255 넘음 {bad}픽셀 ({ratio * 100:0.####}%), 최대 {maxd}/255, "
                 + $"원래끼리도 다름 {noisy}픽셀 뺌, 필터 끔 {filters.Count}{where} → {(!judged ? "판정 못 함(원래끼리 1% 넘게 다름)" : pass ? "합격" : "불합격")}{saved}");
-            if (judged && !pass) NameCulprits(badMask, w, h);
+            if (!pass) NameCulprits(badMask, w, h);
             UnityEngine.Object.Destroy(o1); UnityEngine.Object.Destroy(us); UnityEngine.Object.Destroy(o2);
         }
 
@@ -212,9 +230,10 @@ namespace DecoRenderer
         }
 
         // 켜진 카메라를 깊이 순서로 그린다. 화면에 그리던 카메라만 잠깐 rt로 돌리고, 원래 RT에 그리는 카메라는 그대로 그린다.
-        Texture2D Capture(Camera[] cams, RenderTexture rt, bool ours)
+        Texture2D Capture(Camera[] cams, RenderTexture rt, bool ours, List<KeyValuePair<RenderTexture, RenderTexture>> snaps)
         {
             SetShow(ours);
+            foreach (var s in snaps) if (s.Key != null) Graphics.CopyTexture(s.Value, s.Key);
             var prev = RenderTexture.active;
             RenderTexture.active = rt;
             GL.Clear(true, true, Color.black);

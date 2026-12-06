@@ -9,7 +9,7 @@ struct DecoInst
     float2 axisY;   // 사각형 로컬 +y 방향의 월드 벡터
     float2 origin;  // 사각형 로컬 (0,0) 모서리의 월드 위치
     float  z;       // 월드 z
-    uint   flags;   // bit0 보임, bit1 점 샘플링, bit8..23 아틀라스 쪽 번호
+    uint   flags;   // bit0 보임, bit1 점 샘플링, bit6/7 가로/세로 반복 감싸기, bit8..23 아틀라스 쪽 번호
     float4 color;   // 최종 색 (알파 = color.a * opacity)
     float4 uvRect;  // UV 사각형: xy 시작, zw 크기 (쪽 배열이면 쪽 안 좌표)
 };
@@ -82,6 +82,8 @@ struct StaticPatch { uint idx; uint3 pad; DecoStatic s; };
 
 #define DECO_VISIBLE 1u
 #define DECO_POINT   2u
+#define DECO_WRAPU   64u   // 원본 텍스처 wrapModeU = Repeat: 그 축은 사각형 안으로 자르지 않고 감싸서 읽는다
+#define DECO_WRAPV   128u
 #define DECO_PAGE(f) (((f) >> 8) & 0xFFFFu)
 
 #endif

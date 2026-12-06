@@ -29,7 +29,10 @@ namespace DecoRenderer
             if (d.spriteRenderer.maskInteraction != SpriteMaskInteraction.None) return "마스크대상";
             if (d.spriteRenderer.drawMode != SpriteDrawMode.Simple) return "그리기모드";
             if (blendRef != null) { var b = blendRef(d); if (b != null && b.enabled) return "특수블렌드"; }
-            if (d.repeatX != 1f || d.repeatY != 1f) return "반복타일";
+            // 반복 타일: 옛 방식(disableV15Features)에서는 Sprites/Tile 재질의 RepeatX/Y로 uv만 곱해 그린다. 그 방식만 맡는다.
+            if ((d.repeatX != 1f || d.repeatY != 1f) && !(ADOBase.controller != null && ADOBase.controller.disableV15Features)) return "반복타일";
+            var st = d.spriteRenderer.sprite != null ? d.spriteRenderer.sprite.texture : null;
+            if (st != null && (Unsupported(st.wrapModeU) || Unsupported(st.wrapModeV))) return "감싸기모드";
             if (d.stickToFloor) return "바닥붙음";
             if (d.syncFloorDepth) return "타일깊이맞춤";
             if (d.followPlanet != null) return "행성따라감";
@@ -45,6 +48,8 @@ namespace DecoRenderer
             if (par != null && (Quaternion.Angle(par.rotation, Quaternion.identity) > 0.001f || (par.lossyScale - Vector3.one).sqrMagnitude > 1e-8f)) return "부모변환";
             return null;
         }
+
+        static bool Unsupported(TextureWrapMode m) => m != TextureWrapMode.Clamp && m != TextureWrapMode.Repeat;
 
         // ---- 맵 단위 정보 ----
         readonly scrDecorationManager mgr;

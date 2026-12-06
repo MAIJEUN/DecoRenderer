@@ -48,7 +48,10 @@ namespace DecoRenderer
             public long key; public Texture tex; public Vector4 texel, uvRect;
             public Vector2 lo, ax, ay;   // 사각형 모서리·축: childTransform 공간
             public uint page;
+            public uint wrap;   // DecoInst.WrapU/WrapV: 원본 텍스처의 감싸기 상태
         }
+
+        static readonly int idRepeatX = Shader.PropertyToID("RepeatX"), idRepeatY = Shader.PropertyToID("RepeatY");
 
         struct ReadMatrices : IJobParallelForTransform
         {
@@ -392,7 +395,7 @@ namespace DecoRenderer
             s.cropped = v.croppedPivotOffset;
             s.startRot = v.startRot;
             var par = v.parallax;
-            s.flags = (visible ? DecoInst.Visible : 0u) | (v.smoothing ? 0u : DecoInst.Point) | (c.page << 8)
+            s.flags = (visible ? DecoInst.Visible : 0u) | (v.smoothing ? 0u : DecoInst.Point) | (c.page << 8) | c.wrap
                 | (v.lockScale ? DecoState.LockScale : 0u) | (v.lockRotation ? DecoState.LockRot : 0u)
                 | (par != null && par.clampToScreen ? DecoState.Clamp : 0u)
                 | (v.placementType == DecPlacementType.CameraAspect ? DecoStatic.Aspect : 0u);
@@ -458,7 +461,9 @@ namespace DecoRenderer
             var atlas = plan.Atlas;
             Vector4 uvBase;
             c.page = 0; c.tex = tex;
-            if (atlas != null && atlas.TryGet(tex, out var slot))
+            // GPU가 이 텍스처를 감싸서 읽는 축(반복 타일이 쓰는 이미지면 게임이 Repeat로 둔다). 쪽 배열은 감쌀 수 없어 원본 텍스처로 그린다.
+            c.wrap = (tex.wrapModeU == TextureWrapMode.Repeat ? DecoInst.WrapU : 0u) | (tex.wrapModeV == TextureWrapMode.Repeat ? DecoInst.WrapV : 0u);
+            if (c.wrap == 0u && atlas != null && atlas.TryGet(tex, out var slot))
             {
                 c.key = slot.array; uvBase = slot.uv; c.page = (uint)slot.page;
                 float ps = atlas.PageSize;
@@ -472,9 +477,16 @@ namespace DecoRenderer
             var tr = sp.textureRect;
             float tw = tex.width, th = tex.height;
             c.uvRect = new Vector4(uvBase.x + uvBase.z * tr.x / tw, uvBase.y + uvBase.w * tr.y / th, uvBase.z * tr.width / tw, uvBase.w * tr.height / th);
+            var sr = srs[k];
+            // Sprites/Tile: 사각형은 그대로, uv에 반복을 곱한다(TileProbe로 확인). 반복은 재질에 들어간 값을 그대로 쓴다.
+            var mat = sr.sharedMaterial;
+            if (mat != null && mat.HasProperty(idRepeatX))
+            {
+                float rx = mat.GetFloat(idRepeatX), ry = mat.GetFloat(idRepeatY);
+                if (rx != 1f || ry != 1f) c.uvRect = new Vector4(c.uvRect.x * rx, c.uvRect.y * ry, c.uvRect.z * rx, c.uvRect.w * ry);
+            }
             float ppu = sp.pixelsPerUnit;
             var rect = sp.rect; var piv = sp.pivot;
-            var sr = srs[k];
             float sx = sr.flipX ? -1f : 1f, sy = sr.flipY ? -1f : 1f;
             var m = crel[k];
             Vector3 lo = m.MultiplyPoint3x4(new Vector3(-piv.x / ppu * sx, -piv.y / ppu * sy, 0f));
@@ -503,7 +515,7 @@ namespace DecoRenderer
             st.color = new Vector4(col.r, col.g, col.b, col.a);
             st.uvRect = c.uvRect;
             st.lo = c.lo; st.ax = c.ax; st.ay = c.ay;
-            st.flags = DecoInst.Visible | (v.smoothing ? 0u : DecoInst.Point) | (c.page << 8)
+            st.flags = DecoInst.Visible | (v.smoothing ? 0u : DecoInst.Point) | (c.page << 8) | c.wrap
                 | (v.lockScale ? DecoState.LockScale : 0u) | (v.lockRotation ? DecoState.LockRot : 0u) | (par.clampToScreen ? DecoState.Clamp : 0u);
         }
 

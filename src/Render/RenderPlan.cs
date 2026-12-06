@@ -56,6 +56,13 @@ namespace DecoRenderer
             if (holder != null && holder.customSprites != null)
                 foreach (var name in ImageTargets)
                     if (holder.customSprites.TryGetValue(name, out var cs) && cs != null && cs.texture != null) texs.Add(cs.texture);
+            // 감싸서 읽는 텍스처(반복 타일이 쓰는 이미지)는 쪽 배열로 흉내 낼 수 없어 원본으로 그린다. 게임이 감싸기를 나중에 켜므로 반복 장식도 같이 본다.
+            var wrapped = new HashSet<Texture2D>();
+            if (Manager != null)
+                foreach (var d in Manager.allDecorations)
+                    if (d is scrVisualDecoration v && (v.repeatX != 1f || v.repeatY != 1f) && v.spriteRenderer != null && v.spriteRenderer.sprite != null)
+                        wrapped.Add(v.spriteRenderer.sprite.texture);
+            texs.RemoveAll(t => t == null || wrapped.Contains(t) || t.wrapModeU != TextureWrapMode.Clamp || t.wrapModeV != TextureWrapMode.Clamp);
             Atlas = Atlas.Build(texs, (long)Mod.Settings.AtlasMaxMB * 1048576);
             Log.Info($"쪽 배열: {Atlas.Pages}쪽 {Atlas.Bytes / 1048576}MB, 넣음 {Atlas.Packed}, 원본 그대로 {Atlas.Skipped}");
         }

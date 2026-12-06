@@ -25,6 +25,9 @@ namespace DecoRenderer
             public bool sprite, mask, meshObj;
         }
         static readonly List<Hidden> hidden = new List<Hidden>();
+        // 타일 모양 오브젝트 장식(종류 Floor)에서 끈 렌더러
+        static readonly List<(Renderer r, bool was)> hiddenRenderers = new List<(Renderer, bool)>();
+        public static int TileObjectCount;
 
         static AccessTools.FieldRef<scrVisualDecoration, Behaviour> blendRef;
 
@@ -68,7 +71,7 @@ namespace DecoRenderer
         /// <summary>마지막 판에서 안 끈 장식의 이유별 개수(로그용).</summary>
         public static string LastBreakdown = "";
 
-        public static void Begin(UpperMode mode, out int ownedCount, out int visualCount, out int totalCount)
+        public static void Begin(UpperMode mode, bool tileObjects, out int ownedCount, out int visualCount, out int totalCount)
         {
             End();
             ownedCount = visualCount = totalCount = 0;
@@ -83,6 +86,7 @@ namespace DecoRenderer
                 foreach (var kv in manager.hitboxCollidersToDecorations) if (kv.Value != null) detected.Add(kv.Value);
 
             keep.Clear();
+            TileObjectCount = 0;
             var reasons = new Dictionary<string, int>();
             void Count(string r) { reasons.TryGetValue(r, out int n); reasons[r] = n + 1; }
             foreach (var d in all)
@@ -99,6 +103,18 @@ namespace DecoRenderer
                     }
                     Count("이미지:" + (why ?? "대상(끔 판)"));
                 }
+                else if (d is scrObjectDecoration o)
+                {
+                    bool isFloor = o.objectType == ObjectDecorationType.Floor;
+                    string why = o.useHitbox ? "히트박스" : detected.Contains(o) ? "히트박스가감지" : null;
+                    if (isFloor && tileObjects && why == null)
+                    {
+                        owned.Add(o);
+                        TileObjectCount++;
+                        continue;
+                    }
+                    Count("오브젝트:" + o.objectType + (why != null ? "(" + why + ")" : ""));
+                }
                 else Count("이미지아님:" + d.GetType().Name);
                 keep.Add(d);
             }
@@ -106,11 +122,20 @@ namespace DecoRenderer
             foreach (var kv in reasons) parts.Add(kv.Key + " " + kv.Value);
             parts.Sort(string.CompareOrdinal);
             LastBreakdown = string.Join(", ", parts);
-            ownedCount = owned.Count;
+            ownedCount = owned.Count - TileObjectCount;   // 이미지 장식만 센다(타일 오브젝트는 따로)
             if (owned.Count == 0) { keep.Clear(); return; }
 
+            var rbuf = new List<Renderer>();
             foreach (var d in owned)
             {
+                if (d is scrObjectDecoration od)
+                {
+                    if (od.floorObject == null) continue;
+                    od.floorObject.GetComponentsInChildren(true, rbuf);
+                    foreach (var r in rbuf)
+                        if (r != null) { hiddenRenderers.Add((r, r.enabled)); r.enabled = false; }
+                    continue;
+                }
                 var v = (scrVisualDecoration)d;
                 var h = new Hidden { deco = v };
                 if (v.spriteRenderer != null && v.spriteRenderer.enabled) { h.sprite = true; v.spriteRenderer.enabled = false; }
@@ -123,7 +148,7 @@ namespace DecoRenderer
 
         public static void End()
         {
-            if (!Active && hidden.Count == 0) { owned.Clear(); keep.Clear(); moveSkip.Clear(); return; }
+            if (!Active && hidden.Count == 0 && hiddenRenderers.Count == 0) { owned.Clear(); keep.Clear(); moveSkip.Clear(); return; }
             Active = false;
             foreach (var h in hidden)
             {
@@ -138,6 +163,8 @@ namespace DecoRenderer
                 catch (Exception e) { Log.Error("장식 되돌리기", e); }
             }
             hidden.Clear();
+            foreach (var (r, was) in hiddenRenderers) if (r != null) r.enabled = was;
+            hiddenRenderers.Clear();
             owned.Clear();
             keep.Clear();
             moveSkip.Clear();

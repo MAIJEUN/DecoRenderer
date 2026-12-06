@@ -8,7 +8,7 @@ python -X utf8 tools/summarize.py "<게임>/Mods/DecoRenderer/fps-log" [구간�
 import csv, glob, os, re, statistics, sys
 from collections import defaultdict
 
-MODES = ["Off", "Eligible", "AllImages"]
+MODES = ["Off", "Eligible", "AllImages", "Tiles", "Eligible+Tiles", "AllImages+Tiles"]
 
 def load(f):
     return [(float(r["song_sec"]), float(r["frame_ms"])) for r in csv.DictReader(open(f, encoding="utf-8"))]
@@ -27,7 +27,7 @@ def main():
     minsec = float(sys.argv[3]) if len(sys.argv) > 3 else 30.0
     groups = defaultdict(list)   # 맵 → [(파일명, 방식, 프레임)]
     for f in sorted(glob.glob(os.path.join(d, "*.csv"))):
-        m = re.match(r"(\d{8}-\d{6})_(.*)_(Off|Eligible|AllImages)\.csv$", os.path.basename(f))
+        m = re.match(r"(\d{8}-\d{6})_(.*)_(Off|Tiles|(?:Eligible|AllImages)(?:\+Tiles)?)\.csv$", os.path.basename(f))
         if not m:
             continue
         fr = load(f)

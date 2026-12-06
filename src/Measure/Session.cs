@@ -16,6 +16,9 @@ namespace DecoRenderer
     {
         static bool active;
         static UpperMode mode;
+        static bool tilesOff;
+        static string label;
+        static int tilesHidden, floorCount;
         static string level;
         static DateTime startedAt;
         static float[] frameMs = new float[1 << 16];
@@ -28,7 +31,6 @@ namespace DecoRenderer
 
         public static readonly List<string> Recent = new List<string>();
         public static string LastLevel = "";
-        public static UpperMode NextMode => PickMode(peekOnly: true);
         public static int AbbaStep => abbaIndex % 4;
 
         /// <summary>상태 기계 값. 아직 준비 전이면 null.</summary>
@@ -111,26 +113,42 @@ namespace DecoRenderer
             catch { return "?"; }
         }
 
-        static UpperMode PickMode(bool peekOnly)
+        /// <summary>다음 판이 "켬"(측정 대상을 끄는 판)인지. 순서는 판이 제대로 기록됐을 때만 넘어간다(Write).</summary>
+        public static bool NextIsOn
         {
-            var s = Mod.Settings;
-            if (!s.Abba || s.Mode == UpperMode.Off) return s.Mode;
-            int i = abbaIndex;   // 순서는 판이 제대로 기록됐을 때만 넘어간다(Write)
-            // 끔, 켬, 켬, 끔 반복
-            int k = i % 4;
-            return (k == 1 || k == 2) ? s.Mode : UpperMode.Off;
+            get
+            {
+                var s = Mod.Settings;
+                if (!s.MeasureEnabled) return false;
+                if (!s.Abba) return true;
+                int k = abbaIndex % 4;   // 끔, 켬, 켬, 끔 반복
+                return k == 1 || k == 2;
+            }
+        }
+
+        /// <summary>기록용 방식 이름. 예: Off, Eligible, AllImages+Tiles, Tiles</summary>
+        public static string Label(UpperMode deco, bool tiles)
+        {
+            if (deco == UpperMode.Off) return tiles ? "Tiles" : "Off";
+            return tiles ? deco + "+Tiles" : deco.ToString();
         }
 
         static void Begin(scrController c)
         {
             level = LevelName();
             if (level != abbaLevel) { abbaLevel = level; abbaIndex = 0; }
-            mode = PickMode(peekOnly: false);
+            bool on = NextIsOn;
+            mode = on ? Mod.Settings.Mode : UpperMode.Off;
+            tilesOff = on && Mod.Settings.Tiles;
+            label = Label(mode, tilesOff);
             startedAt = DateTime.Now;
             count = 0;
             active = true;
-            UpperBound.Begin(mode, out ownedCount, out totalVisual, out totalDecos);
-            Log.Info($"판 시작: {level} 방식={mode} 끈 장식={ownedCount}/{totalVisual}(이미지)/{totalDecos}(전체)");
+            UpperBound.Begin(mode, tilesOff, out ownedCount, out totalVisual, out totalDecos);
+            tilesHidden = 0; floorCount = 0;
+            if (tilesOff) tilesHidden = TileHide.Begin(out floorCount);
+            Log.Info($"판 시작: {level} 방식={label} 끈 장식={ownedCount}/{totalVisual}(이미지)/{totalDecos}(전체)"
+                + (tilesOff ? $" 끈 타일 렌더러={tilesHidden} (타일 {floorCount}개) 끈 타일 오브젝트={UpperBound.TileObjectCount}" : ""));
             Log.Info("안 끈 장식: " + UpperBound.LastBreakdown);
         }
 
@@ -139,12 +157,14 @@ namespace DecoRenderer
             if (!active) return;
             active = false;
             UpperBound.End();
+            TileHide.End();
         }
 
         static void End(string reason)
         {
             active = false;
             UpperBound.End();
+            TileHide.End();
             if (!Mod.Settings.LogFps) { abbaIndex++; return; }
             try { Write(reason); }
             catch (Exception e) { Log.Error("기록 쓰기", e); }
@@ -185,14 +205,14 @@ namespace DecoRenderer
             sb.Append("song_sec,frame_ms\n");
             for (int i = 0; i < count; i++)
                 sb.Append(songSec[i].ToString("F4", inv)).Append(',').Append(frameMs[i].ToString("F3", inv)).Append('\n');
-            File.WriteAllText(Path.Combine(dir, $"{stamp}_{safeLevel}_{mode}.csv"), sb.ToString());
+            File.WriteAllText(Path.Combine(dir, $"{stamp}_{safeLevel}_{label}.csv"), sb.ToString());
 
             var summaryPath = Path.Combine(dir, "summary.tsv");
             if (!File.Exists(summaryPath))
                 File.WriteAllText(summaryPath, "time\tlevel\tmode\tend\towned\tvisual\tdecos\tframes\tseconds\tavg_fps\tp50_ms\tp95_ms\tp99_ms\tlow1_fps\tlow01_fps\tmax_ms\thitches\tscreen\tvsync\ttarget_fps\n");
             var line = string.Join("\t", new[]
             {
-                startedAt.ToString("yyyy-MM-dd HH:mm:ss", inv), level, mode.ToString(), reason,
+                startedAt.ToString("yyyy-MM-dd HH:mm:ss", inv), level, label, reason,
                 ownedCount.ToString(inv), totalVisual.ToString(inv), totalDecos.ToString(inv),
                 ms.Count.ToString(inv), secs.ToString("F1", inv), avgFps.ToString("F1", inv),
                 p50.ToString("F2", inv), P(0.95).ToString("F2", inv), P(0.99).ToString("F2", inv),
@@ -202,7 +222,7 @@ namespace DecoRenderer
             });
             File.AppendAllText(summaryPath, line + "\n");
 
-            var shortLine = $"{level} [{mode}] {avgFps:F1} FPS, 1% low {Low(0.01):F1}, p99 {P(0.99):F2}ms, {secs:F0}초 ({reason})";
+            var shortLine = $"{level} [{label}] {avgFps:F1} FPS, 1% low {Low(0.01):F1}, p99 {P(0.99):F2}ms, {secs:F0}초 ({reason})";
             LastLevel = level;
             Recent.Insert(0, shortLine);
             if (Recent.Count > 12) Recent.RemoveAt(Recent.Count - 1);

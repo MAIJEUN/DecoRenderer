@@ -24,6 +24,10 @@ namespace DecoRenderer
         public bool LogFps = true;
         /// <summary>상한 측정 방식. ABBA가 켜져 있으면 B 판에 쓰는 방식이다.</summary>
         public UpperMode Mode = UpperMode.Off;
+        /// <summary>켬 판에 타일 렌더러도 끈다.</summary>
+        public bool Tiles = false;
+        /// <summary>켬 판에 무엇이든 끄는지.</summary>
+        public bool MeasureEnabled => Mode != UpperMode.Off || Tiles;
         /// <summary>판마다 끔·켬·켬·끔 순서로 자동으로 바꾼다.</summary>
         public bool Abba = true;
         /// <summary>곡 시작 뒤 이 초만큼은 요약에서 뺀다(곡 시작 끊김).</summary>
@@ -48,6 +52,7 @@ namespace DecoRenderer
                 }
                 if (kv.TryGetValue("LogFps", out var v)) bool.TryParse(v, out s.LogFps);
                 if (kv.TryGetValue("Abba", out v)) bool.TryParse(v, out s.Abba);
+                if (kv.TryGetValue("Tiles", out v)) bool.TryParse(v, out s.Tiles);
                 if (kv.TryGetValue("Mode", out v) && Enum.TryParse(v, true, out UpperMode m)) s.Mode = m;
                 if (kv.TryGetValue("WarmupSeconds", out v)) float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out s.WarmupSeconds);
             }
@@ -65,6 +70,7 @@ namespace DecoRenderer
                     "LogFps=" + LogFps,
                     "Mode=" + Mode,
                     "Abba=" + Abba,
+                    "Tiles=" + Tiles,
                     "WarmupSeconds=" + WarmupSeconds.ToString(CultureInfo.InvariantCulture),
                 });
             }

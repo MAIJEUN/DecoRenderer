@@ -47,6 +47,7 @@ namespace DecoRenderer
             Enabled = false;
             Session.Abort();
             UpperBound.End();
+            TileHide.End();
             if (runnerObj != null) UnityEngine.Object.Destroy(runnerObj);
             runnerObj = null;
             Unpatch();
@@ -81,6 +82,7 @@ namespace DecoRenderer
         {
             Session.Abort();
             UpperBound.End();
+            TileHide.End();
         }
     }
 }

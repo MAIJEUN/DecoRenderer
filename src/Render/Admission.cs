@@ -75,6 +75,9 @@ namespace DecoRenderer
                     // 1e 구간 실행이 모르는 변화: 원본 크기(자식 위치가 다음 SetPosition까지 옛 배율을 씀), 배치 종류가 행성·카메라 쪽으로 바뀜
                     if (mv.originalSizeUsed)
                         foreach (var d in Targets(mv)) moveChange[d] = "곡중원본크기";
+                    // 깊이가 바뀌면 정렬 위치가 바뀐다: 곡 중 구간 렌더러 사이를 옮기는 대신 원래 경로에 둔다(맵마다 몇 개 수준)
+                    if (mv.depthUsed)
+                        foreach (var d in Targets(mv)) if (!moveChange.ContainsKey(d)) moveChange[d] = "곡중깊이바뀜";
                     if (mv.movementTypeUsed && mv.movementType != DecPlacementType.LastPosition)
                     {
                         var p = mv.movementType;

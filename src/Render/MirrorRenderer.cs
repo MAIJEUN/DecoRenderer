@@ -170,6 +170,7 @@ namespace DecoRenderer
 
         void Init(Plan p)
         {
+            var initSw = Stopwatch.StartNew();
             plan = p;
             verifyMode = Mod.Settings.Verify;
             if (!verifyMode) ShowOurs = true;
@@ -241,7 +242,8 @@ namespace DecoRenderer
             piecesDirty = false;
             Assign();
             ApplyShow();
-            Log.Info($"미러 그리기 시작(1e 구간): 장식 {n}, 구간 {p.Sort.Segments.Count}, 조각 {pieces.Count}, 모드 {(verifyMode ? "상태 비교(원래 실행도 함)" : "단독")}, 색 공간 {QualitySettings.activeColorSpace}");
+            CollectRealTweens();
+            Log.Info($"미러 그리기 시작(1f): 장식 {n}, 구간 {p.Sort.Segments.Count}, 조각 {pieces.Count}, 이어받은 원래 트윈 {realTweens.Count}, 모드 {(verifyMode ? "상태 비교(원래 실행도 함)" : "단독")}, 색 공간 {QualitySettings.activeColorSpace}, 준비 {initSw.Elapsed.TotalMilliseconds:0}ms");
         }
 
         void ApplyShow()
@@ -255,6 +257,7 @@ namespace DecoRenderer
             if (Input.GetKeyDown(KeyCode.F9) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) Toggle();
             if (plan == null || (++validCheck % 30 == 0 && !plan.Valid)) { Stop(); return; }
             sw.Restart();
+            if (realTweens.Count > 0) FollowRealTweens();
             ProcessDirty();
             if (piecesDirty)
             {
@@ -286,7 +289,7 @@ namespace DecoRenderer
             if (++frames >= 120)
             {
                 Status = $"미러(1e): 장식 {n}, 조각 {pieces.Count}, 재배정 {assigns}회, 프레임당 {msSum / frames:0.00}ms, "
-                    + $"이벤트 {events}회(대상 {eventTargets}), 탐침 {LiveSlots()}개, 구간 칸 고침 {patchedTracks}/전체 올림 {fullUploads}, 고정값 고침 {patchedStatics}, 깊이 바뀜 {depthMoved}, "
+                    + $"이벤트 {events}회(대상 {eventTargets}), 탐침 {LiveSlots()}개, 원래 트윈 따라감 {realTweens.Count}/끝냄 {realKilled}, 구간 칸 고침 {patchedTracks}/전체 올림 {fullUploads}, 고정값 고침 {patchedStatics}, 깊이 바뀜 {depthMoved}, "
                     + $"모드 {(verifyMode ? "상태 비교" : "단독")}, 보기 {(ShowOurs ? "우리 그림" : "원래 그림")}";
                 frames = 0; msSum = 0;
             }
@@ -691,6 +694,7 @@ namespace DecoRenderer
         void Shutdown()
         {
             if (shutDown) return;
+            var downSw = Stopwatch.StartNew();
             KillProbes();
             shutDown = true;
             keep = null;
@@ -728,7 +732,7 @@ namespace DecoRenderer
             if (taa.isCreated) taa.Dispose();
             if (mats.IsCreated) mats.Dispose();
             Status = ""; VerifyStatus = "";
-            Log.Info($"미러 그리기 끝: 이벤트 {events}회, 대상 {eventTargets}");
+            Log.Info($"미러 그리기 끝: 이벤트 {events}회, 대상 {eventTargets}, 정리 {downSw.Elapsed.TotalMilliseconds:0}ms");
         }
 
         void OnDestroy()

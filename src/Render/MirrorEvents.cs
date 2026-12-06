@@ -38,6 +38,10 @@ namespace DecoRenderer
         int slotHigh;
         readonly Dictionary<ffxMoveDecorationsPlus, MoveInfo> moveInfo = new Dictionary<ffxMoveDecorationsPlus, MoveInfo>();
         readonly Dictionary<ffxMoveDecorationsPlus, Tween> lastProbe = new Dictionary<ffxMoveDecorationsPlus, Tween>();
+        // 미러 시작 전에 원래 코드가 만든 트윈(체크포인트 감기, 카운트다운 중 이벤트): 끝날 때까지 C# 값을 따라간다.
+        struct RealTween { public int k; public TweenType type; public Tween tween; }
+        readonly List<RealTween> realTweens = new List<RealTween>();
+        int realKilled;
         static bool filterOwned;
         bool selfCall;
         int events, eventTargets;
@@ -164,40 +168,42 @@ namespace DecoRenderer
                     {
                         // 원래: LastPosition이면 이전 트윈을 끝내기 전의 현재 위치(진행 중 값)를 기준으로 쓴다.
                         Vector2 sp = mv.movementType == DecPlacementType.LastPosition ? new Vector2(Cur(b + Tr.PosX), Cur(b + Tr.PosY)) : v.startPos;
-                        if (!float.IsNaN(mv.targetPos.x)) Seg(b + Tr.PosX, sp.x + mv.targetPos.x, slot, true);
-                        if (!float.IsNaN(mv.targetPos.y)) Seg(b + Tr.PosY, sp.y + mv.targetPos.y, slot, true);
+                        if (!float.IsNaN(mv.targetPos.x)) { KillReal(v, k, TweenType.PositionX); Seg(b + Tr.PosX, sp.x + mv.targetPos.x, slot, true); }
+                        if (!float.IsNaN(mv.targetPos.y)) { KillReal(v, k, TweenType.PositionY); Seg(b + Tr.PosY, sp.y + mv.targetPos.y, slot, true); }
                     }
                     if (mv.parallaxOffsetUsed)
                     {
-                        if (!float.IsNaN(mv.targetParallaxOffset.x)) Seg(b + Tr.POffX, mv.targetParallaxOffset.x, slot, true);
-                        if (!float.IsNaN(mv.targetParallaxOffset.y)) Seg(b + Tr.POffY, mv.targetParallaxOffset.y, slot, true);
+                        if (!float.IsNaN(mv.targetParallaxOffset.x)) { KillReal(v, k, TweenType.ParallaxOffsetX); Seg(b + Tr.POffX, mv.targetParallaxOffset.x, slot, true); }
+                        if (!float.IsNaN(mv.targetParallaxOffset.y)) { KillReal(v, k, TweenType.ParallaxOffsetY); Seg(b + Tr.POffY, mv.targetParallaxOffset.y, slot, true); }
                     }
                     if (mv.pivotUsed)
                     {
-                        if (!float.IsNaN(mv.targetPivot.x)) Seg(b + Tr.PivX, mv.targetPivot.x, slot, true);
-                        if (!float.IsNaN(mv.targetPivot.y)) Seg(b + Tr.PivY, mv.targetPivot.y, slot, true);
+                        if (!float.IsNaN(mv.targetPivot.x)) { KillReal(v, k, TweenType.PivotX); Seg(b + Tr.PivX, mv.targetPivot.x, slot, true); }
+                        if (!float.IsNaN(mv.targetPivot.y)) { KillReal(v, k, TweenType.PivotY); Seg(b + Tr.PivY, mv.targetPivot.y, slot, true); }
                     }
-                    if (mv.rotationUsed) Seg(b + Tr.Rot, mv.targetRot, slot, true);
+                    if (mv.rotationUsed) { KillReal(v, k, TweenType.Rotation); Seg(b + Tr.Rot, mv.targetRot, slot, true); }
                     if (mv.scaleUsed)
                     {
                         // 크기 트윈은 OnComplete가 없다: 끝값 = 시작 + 변화량 × Ease(끝)
                         var e = mv.targetScaleV2;
-                        if (!float.IsNaN(e.x)) Seg(b + Tr.ScX, e.x, slot, false);
-                        if (!float.IsNaN(e.y)) Seg(b + Tr.ScY, e.y, slot, false);
+                        if (!float.IsNaN(e.x)) { KillReal(v, k, TweenType.ScaleX); Seg(b + Tr.ScX, e.x, slot, false); }
+                        if (!float.IsNaN(e.y)) { KillReal(v, k, TweenType.ScaleY); Seg(b + Tr.ScY, e.y, slot, false); }
                     }
                 }
                 if (mv.colorUsed)
                 {
                     var c = mv.targetColor;
+                    KillReal(v, k, TweenType.Color);
                     Seg(b + Tr.ColR, c.r, slot, true);
                     Seg(b + Tr.ColG, c.g, slot, true);
                     Seg(b + Tr.ColB, c.b, slot, true);
                     Seg(b + Tr.ColA, c.a, slot, true);
                 }
-                if (mv.opacityUsed) Seg(b + Tr.Opac, mv.targetOpacity, slot, true);
+                if (mv.opacityUsed) { KillReal(v, k, TweenType.Opacity); Seg(b + Tr.Opac, mv.targetOpacity, slot, true); }
                 if (mv.parallaxUsed)
                 {
                     var p = mv.targetParallax / 100f;   // 시차 배율 트윈도 OnComplete가 없다
+                    KillReal(v, k, TweenType.Parallax);
                     Seg(b + Tr.ParX, p.x, slot, false);
                     Seg(b + Tr.ParY, p.y, slot, false);
                 }
@@ -338,6 +344,81 @@ namespace DecoRenderer
             }
         }
 
+        // ---- 원래 코드가 만든 트윈 ----
+        static int MaskOf(TweenType t)
+        {
+            switch (t)
+            {
+                case TweenType.Position: return (1 << Tr.PosX) | (1 << Tr.PosY);
+                case TweenType.PositionX: return 1 << Tr.PosX;
+                case TweenType.PositionY: return 1 << Tr.PosY;
+                case TweenType.PivotX: return 1 << Tr.PivX;
+                case TweenType.PivotY: return 1 << Tr.PivY;
+                case TweenType.Rotation: return 1 << Tr.Rot;
+                case TweenType.Scale: return (1 << Tr.ScX) | (1 << Tr.ScY);
+                case TweenType.ScaleX: return 1 << Tr.ScX;
+                case TweenType.ScaleY: return 1 << Tr.ScY;
+                case TweenType.Color: return Tr.Color;
+                case TweenType.Opacity: return 1 << Tr.Opac;
+                case TweenType.Parallax: return Tr.Parallax;
+                case TweenType.ParallaxOffsetX: return 1 << Tr.POffX;
+                case TweenType.ParallaxOffsetY: return 1 << Tr.POffY;
+            }
+            return 0;
+        }
+
+        // 미러 시작 때 맡은 장식에 살아 있는 원래 트윈을 모은다(단독 모드만: 상태 비교 모드는 원래가 계속 처리한다).
+        void CollectRealTweens()
+        {
+            if (verifyMode) return;
+            for (int k = 0; k < n; k++)
+            {
+                var v = decos[k];
+                if (v == null || v.eventTweens == null || v.eventTweens.Count == 0) continue;
+                foreach (var kv in v.eventTweens)
+                    if (kv.Value != null && kv.Value.active && MaskOf(kv.Key) != 0)
+                        realTweens.Add(new RealTween { k = k, type = kv.Key, tween = kv.Value });
+            }
+        }
+
+        // 매 프레임: 원래 트윈이 C# 필드에 쓴 값을 구간 표로 옮긴다. 끝난 트윈은 마지막 값을 한 번 읽고 뺀다.
+        void FollowRealTweens()
+        {
+            for (int i = realTweens.Count - 1; i >= 0; i--)
+            {
+                var r = realTweens[i];
+                bool alive = r.tween != null && r.tween.active;
+                var v = decos[r.k];
+                if (v != null) ResyncIdle(r.k, v, MaskOf(r.type));
+                if (!alive) realTweens.RemoveAt(i);
+            }
+        }
+
+        // 원래 코드처럼 같은 종류의 이전 트윈을 Kill(complete: true)로 끝값까지 보낸 뒤, 그 값을 구간 표에 넣는다.
+        void KillReal(scrVisualDecoration v, int k, TweenType type)
+        {
+            if (verifyMode) return;
+            var d = v.eventTweens;
+            if (d == null || d.Count == 0 || !d.TryGetValue(type, out var t)) return;
+            d.Remove(type);
+            if (t != null && t.active) { t.Kill(complete: true); realKilled++; }
+            ResyncIdle(k, v, MaskOf(type));
+        }
+
+        // 진행 중인 구간이 없는 속성만 C# 값으로 맞춘다.
+        void ResyncIdle(int k, scrVisualDecoration v, int mask)
+        {
+            int b = k * TR;
+            for (int tr = 0; tr < TR; tr++)
+            {
+                if ((mask & (1 << tr)) == 0) continue;
+                int idx = b + tr;
+                if (probeOf[idx] >= 0) continue;
+                float val = ReadCs(v, tr);
+                if (!(val == trk[idx].end)) SetConst(idx, val);
+            }
+        }
+
         // ---- C# 상태 필드 ----
         static float ReadCs(scrVisualDecoration v, int tr)
         {
@@ -407,15 +488,7 @@ namespace DecoRenderer
             var m = inst;
             if (m == null || m.selfCall || m.verifyMode || m.shutDown) return;
             if (!(d is scrVisualDecoration v) || !m.index.TryGetValue(v, out int k)) return;
-            int b = k * TR;
-            for (int tr = 0; tr < TR; tr++)
-            {
-                if ((mask & (1 << tr)) == 0) continue;
-                int idx = b + tr;
-                if (m.probeOf[idx] >= 0) continue;
-                float val = ReadCs(v, tr);
-                if (!(val == m.trk[idx].end)) m.SetConst(idx, val);
-            }
+            m.ResyncIdle(k, v, mask);
             m.MarkStatic(k);
         }
 

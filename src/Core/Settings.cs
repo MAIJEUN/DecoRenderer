@@ -38,6 +38,8 @@ namespace DecoRenderer
         public bool Mirror = false;
         /// <summary>쪽 배열 메모리 상한(MB).</summary>
         public int AtlasMaxMB = 1024;
+        /// <summary>1d 상태 비교: 원래 장식 계산도 함께 돌리고 GPU 결과·CPU 식·실제 행렬을 비교한다.</summary>
+        public bool Verify = false;
 
         string path;
 
@@ -62,6 +64,7 @@ namespace DecoRenderer
                 if (kv.TryGetValue("PlanLog", out v)) bool.TryParse(v, out s.PlanLog);
                 if (kv.TryGetValue("Mirror", out v)) bool.TryParse(v, out s.Mirror);
                 if (kv.TryGetValue("AtlasMaxMB", out v)) int.TryParse(v, out s.AtlasMaxMB);
+                if (kv.TryGetValue("Verify", out v)) bool.TryParse(v, out s.Verify);
                 if (kv.TryGetValue("Mode", out v) && Enum.TryParse(v, true, out UpperMode m)) s.Mode = m;
                 if (kv.TryGetValue("WarmupSeconds", out v)) float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out s.WarmupSeconds);
             }
@@ -83,6 +86,7 @@ namespace DecoRenderer
                     "PlanLog=" + PlanLog,
                     "Mirror=" + Mirror,
                     "AtlasMaxMB=" + AtlasMaxMB,
+                    "Verify=" + Verify,
                     "WarmupSeconds=" + WarmupSeconds.ToString(CultureInfo.InvariantCulture),
                 });
             }

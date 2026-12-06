@@ -36,6 +36,13 @@ namespace DecoRenderer
             var cfp = d.cfpCache;
             if (cfp != null) foreach (var m in cfp) if (m != null) return "필터";
             if (d.meshRendererObj != null && d.meshRendererObj.activeSelf) return "메시경로";
+            // GPU 계산이 가정하는 변환 구조: 시차 = 피벗, 자식 → 피벗 바로 아래, 스프라이트 → 자식 아래, 피벗 부모는 회전·크기 없음
+            if (d.parallax == null || d.pivotTrans == null || d.parallax.transform != d.pivotTrans) return "구조다름";
+            if (d.childTransform == null || d.childTransform.parent != d.pivotTrans) return "구조다름";
+            var srT = d.spriteRenderer.transform;
+            if (srT != d.childTransform && !srT.IsChildOf(d.childTransform)) return "구조다름";
+            var par = d.pivotTrans.parent;
+            if (par != null && (Quaternion.Angle(par.rotation, Quaternion.identity) > 0.001f || (par.lossyScale - Vector3.one).sqrMagnitude > 1e-8f)) return "부모변환";
             return null;
         }
 

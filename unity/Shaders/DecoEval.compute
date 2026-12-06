@@ -1,5 +1,6 @@
 // 장식 상태 계산. 1a는 연결 시험용 커널만 있다.
 #pragma kernel TestGrid
+#pragma kernel Eval
 #include "DecoCommon.hlsl"
 
 RWStructuredBuffer<DecoInst> _DecoOut;
@@ -27,5 +28,43 @@ void TestGrid(uint3 id : SV_DispatchThreadID)
     o.flags = DECO_VISIBLE | ((i & 1u) ? DECO_POINT : 0u) | ((i % 2u) << 8);
     o.color = float4(0.5 + 0.5 * sin(a), 0.5 + 0.5 * sin(a + 2.1), 0.5 + 0.5 * sin(a + 4.2), 0.85);
     o.uvRect = float4(0, 0, 1, 1);
+    _DecoOut[i] = o;
+}
+
+
+// ---- 1d: 장식 상태 + 카메라 → 사각형 ----
+StructuredBuffer<DecoState> _State;
+float4 _Cam;        // xy 카메라 위치, z 카메라 회전(도), w lockScale 배수
+float4x4 _InvVP;    // 카메라 (투영 × 뷰)의 역행렬: ScreenToWorldPoint용
+
+float2 Rot(float2 v, float c, float s) { return float2(c * v.x - s * v.y, s * v.x + c * v.y); }
+
+[numthreads(64, 1, 1)]
+void Eval(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _DecoCount) return;
+    DecoState st = _State[i];
+    DecoInst o;
+    float lf = (st.flags & ST_LOCKSCALE) ? _Cam.w : 1.0;
+    float2 pos;
+    if (st.flags & ST_CLAMP)
+    {
+        float4 w = mul(_InvVP, float4(st.screenRel * 2.0 - 1.0, 0.0, 1.0));
+        pos = w.xy / w.w;
+    }
+    else pos = (_Cam.xy - st.pivot) * st.mult + st.pivot;
+    pos += st.parOff * lf;
+    float deg = st.rot + ((st.flags & ST_LOCKROT) ? _Cam.z : 0.0);
+    float r = radians(deg);
+    float c = cos(r), s = sin(r);
+    float2 sc = st.scale * lf;
+    o.origin = pos + Rot(sc * (st.childLocal + st.lo), c, s);
+    o.axisX = Rot(sc * st.ax, c, s);
+    o.axisY = Rot(sc * st.ay, c, s);
+    o.z = st.z;
+    o.flags = st.flags & ~(ST_LOCKSCALE | ST_LOCKROT | ST_CLAMP);
+    o.color = st.color;
+    o.uvRect = st.uvRect;
     _DecoOut[i] = o;
 }

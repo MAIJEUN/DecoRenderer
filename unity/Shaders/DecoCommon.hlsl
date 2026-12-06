@@ -14,6 +14,32 @@ struct DecoInst
     float4 uvRect;  // UV 사각형: xy 시작, zw 크기 (쪽 배열이면 쪽 안 좌표)
 };
 
+// 장식 상태 (128바이트). 맵·이벤트가 정하는 값이고, 카메라에 따라 바뀌는 부분은 DecoEval이 매 프레임 계산한다.
+// C#의 DecoState 구조체와 순서·크기가 같아야 한다.
+struct DecoState
+{
+    float2 pivot;      // pivotPosVec
+    float2 mult;       // 시차 배율
+    float2 parOff;     // parallaxOffset * trueScale / textureScale (lockScale 배수는 GPU가 곱함)
+    float2 scale;      // scaleVec * trueScale (lockScale 배수는 GPU가 곱함)
+    float2 childLocal; // (pivotOffsetVec + croppedPivotOffset) / trueScale
+    float2 screenRel;  // 카메라 배치일 때 화면 비율 위치
+    float  rot;        // startRot + rotAngle (도)
+    float  z;          // 월드 z
+    uint   flags;      // DecoInst 플래그 + bit2 lockScale, bit3 lockRotation, bit4 카메라 배치
+    uint   pad;
+    float4 color;
+    float4 uvRect;
+    float2 lo;         // 사각형 (0,0) 모서리: childTransform 공간
+    float2 ax;         // 사각형 +x 축: childTransform 공간
+    float2 ay;         // 사각형 +y 축
+    float2 pad2;
+};
+
+#define ST_LOCKSCALE 4u
+#define ST_LOCKROT   8u
+#define ST_CLAMP     16u
+
 #define DECO_VISIBLE 1u
 #define DECO_POINT   2u
 #define DECO_PAGE(f) (((f) >> 8) & 0xFFFFu)

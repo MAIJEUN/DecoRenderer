@@ -29,6 +29,7 @@ namespace DecoRenderer
             {
                 UpperBound.Patch(harmony);
                 RenderPlan.Patch(harmony);
+                MirrorRenderer.Patch(harmony);
             }
             catch (Exception e)
             {

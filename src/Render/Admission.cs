@@ -51,6 +51,7 @@ namespace DecoRenderer
         readonly HashSet<scrDecoration> detected = new HashSet<scrDecoration>();
         readonly HashSet<scrDecoration> filterTargets = new HashSet<scrDecoration>();
         readonly HashSet<scrDecoration> maskChangeTargets = new HashSet<scrDecoration>();
+        readonly Dictionary<scrDecoration, string> moveChange = new Dictionary<scrDecoration, string>();
         readonly Dictionary<string, List<scrDecoration>> tagSetCache = new Dictionary<string, List<scrDecoration>>();
 
         public readonly List<ffxMoveDecorationsPlus> MoveEvents = new List<ffxMoveDecorationsPlus>();
@@ -71,6 +72,19 @@ namespace DecoRenderer
                     MoveEvents.Add(mv);
                     if (mv.maskingTypeUsed || mv.maskingTargetUsed || mv.useMaskingDepthUsed || mv.maskingFrontDepthUsed || mv.maskingBackDepthUsed)
                         foreach (var d in Targets(mv)) maskChangeTargets.Add(d);
+                    // 1e 구간 실행이 모르는 변화: 원본 크기(자식 위치가 다음 SetPosition까지 옛 배율을 씀), 배치 종류가 행성·카메라 쪽으로 바뀜
+                    if (mv.originalSizeUsed)
+                        foreach (var d in Targets(mv)) moveChange[d] = "곡중원본크기";
+                    if (mv.movementTypeUsed && mv.movementType != DecPlacementType.LastPosition)
+                    {
+                        var p = mv.movementType;
+                        bool planet = p == DecPlacementType.RedPlanet || p == DecPlacementType.BluePlanet || p == DecPlacementType.GreenPlanet;
+                        foreach (var d in Targets(mv))
+                        {
+                            if (planet) moveChange[d] = "곡중행성배치";
+                            else if ((IsCam(p) || IsCam(d.placementType)) && p != d.placementType && !moveChange.ContainsKey(d)) moveChange[d] = "곡중배치바뀜";
+                        }
+                    }
                 }
                 else if (e is ffxSetFilterAdvancedPlus fa && fa.targetType == FilterTargetType.Decoration && fa.decorationTag != null)
                 {
@@ -101,6 +115,8 @@ namespace DecoRenderer
         }
         static readonly List<scrDecoration> Empty = new List<scrDecoration>();
 
+        static bool IsCam(DecPlacementType p) => p == DecPlacementType.Camera || p == DecPlacementType.CameraAspect;
+
         /// <summary>제외 이유. 맡을 수 있으면 null.</summary>
         public string Reason(scrDecoration d)
         {
@@ -111,6 +127,7 @@ namespace DecoRenderer
             if (r != null) return r;
             if (filterTargets.Contains(v)) return "필터대상";
             if (maskChangeTargets.Contains(v)) return "곡중마스크바뀜";
+            if (moveChange.TryGetValue(v, out var mc)) return mc;
             return null;
         }
 

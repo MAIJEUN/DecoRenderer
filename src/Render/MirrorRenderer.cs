@@ -9,14 +9,16 @@ using UnityEngine.Rendering;
 namespace DecoRenderer
 {
     /// <summary>
-    /// 미러 그리기(검증용 렌더러).
+    /// 미러 그리기.
     /// 1c: 원래 렌더러는 화면에만 끄고(forceRenderingOff) 같은 장식을 GPU 경로로 그린다.
-    /// 1d: 장식의 C# 상태 필드를 상태 버퍼로 올리고, 카메라에 따라 바뀌는 위치·회전·크기는 컴퓨트(Eval)가 계산한다.
-    ///     그래서 맡은 장식은 게임의 장식 갱신(LogicUpdate)에서 뺀다. 상태 비교를 켜면 원래 갱신도 돌리고 결과를 비교한다.
-    /// Ctrl+F9로 원래/우리 그림을 바꿔 볼 수 있다.
+    /// 1d: 카메라에 따라 바뀌는 위치·회전·크기는 컴퓨트가 계산한다.
+    /// 1e: 장식 상태는 GPU의 고정값 표 + 구간 표로 둔다. 이동 이벤트는 대상마다 트윈을 만드는 대신
+    ///     이벤트당 탐침 트윈 하나와 구간 기록으로 실행한다(MirrorEvents.cs). 매 프레임 CPU 일은 탐침 값 업로드와 디스패치뿐이다.
+    ///     상태 비교를 켜고 시작하면 원래 실행도 그대로 두고(이동 이벤트·장식 갱신), 원래가 만든 C# 상태와 GPU 결과를 비교한다.
+    /// 상태 비교 모드에서는 Ctrl+F9로 원래/우리 그림을 바꿔 볼 수 있다.
     /// </summary>
     [DefaultExecutionOrder(32000)]
-    internal sealed class MirrorRenderer : MonoBehaviour
+    internal sealed partial class MirrorRenderer : MonoBehaviour
     {
         static MirrorRenderer inst;
         public static bool Running => inst != null;
@@ -24,6 +26,7 @@ namespace DecoRenderer
         public static string Status = "", VerifyStatus = "";
 
         const long SingleFlag = 1L << 40;
+        const int TR = Tr.Count;
 
         struct Piece { public long key; public int start, count, seg; public Texture tex; public Vector4 texel; }
 
@@ -52,16 +55,24 @@ namespace DecoRenderer
 
         Plan plan;
         int n;
-        ComputeBuffer instBuf, stateBuf;
-        DecoState[] states;
+        bool verifyMode, shutDown;
+        ComputeBuffer instBuf, staticBuf, trackBuf, probeBuf, trackPatchBuf, staticPatchBuf;
+        DecoStatic[] stat;
+        TrackCell[] trk;        // 구간 표의 CPU 거울
+        int[] probeOf;          // 칸마다 탐침 번호, 없으면 -1 (trk[].probe와 같음)
+        bool[] exactEnd;        // 끝날 때 끝값을 그대로 쓰는 속성인지 (OnComplete가 목표값을 넣는 트윈)
+        bool[] vis;
         SpriteRenderer[] srs;
         scrVisualDecoration[] decos;
         Cache[] cache;
         Matrix4x4[] crel;      // 스프라이트 렌더러 → childTransform (자식의 로컬 회전·크기 포함)
         float[] zs;
         int[] plannedOrder;
-        bool[] dirtyFlag;
-        readonly List<int> dirty = new List<int>();
+        bool[] staticDirtyFlag, trackDirtyFlag;
+        readonly List<int> staticDirty = new List<int>(), trackDirty = new List<int>();
+        TrackPatch[] tpatch = new TrackPatch[0];
+        StaticPatch[] spatch = new StaticPatch[0];
+        bool piecesDirty;
         readonly Dictionary<scrVisualDecoration, int> index = new Dictionary<scrVisualDecoration, int>();
         List<scrDecoration> keep;
         readonly List<Piece> pieces = new List<Piece>(), prev = new List<Piece>();
@@ -69,12 +80,13 @@ namespace DecoRenderer
         readonly Dictionary<int, Mesh> meshes = new Dictionary<int, Mesh>();
         readonly List<SpriteRenderer> hidden = new List<SpriteRenderer>();
         bool linear;
-        int assigns, frames, validCheck, depthMoved;
+        int assigns, frames, validCheck, depthMoved, patchedTracks, patchedStatics, fullUploads;
         double msSum;
         readonly Stopwatch sw = new Stopwatch();
-        int kernel;
+        int kEval, kPatchT, kPatchS;
 
         // 상태 비교
+        DecoState[] states;
         TransformAccessArray taa;
         NativeArray<Matrix4x4> mats;
         bool jobOk = true;
@@ -82,8 +94,8 @@ namespace DecoRenderer
         bool readbackPending;
         int verifyFrames;
 
-        /// <summary>판 중 장식 갱신에서 맡은 장식을 빼는지. 상태 비교 중이거나 원래 그림을 볼 때는 빼지 않는다.</summary>
-        static bool SkipActive => inst != null && ShowOurs && !Mod.Settings.Verify;
+        /// <summary>판 중 장식 갱신에서 맡은 장식을 빼는지. 상태 비교 모드에서는 원래 갱신을 그대로 둔다.</summary>
+        static bool SkipActive => inst != null && !inst.verifyMode && inst.keep != null;
 
         public static void Patch(HarmonyLib.Harmony h)
         {
@@ -98,12 +110,13 @@ namespace DecoRenderer
                 if (m.Name == "SetSprite" || m.Name == "SetVisible" || m.Name == "SetDepth") h.Patch(m, postfix: dirtyPost);
             colorRef = AccessTools.FieldRefAccess<scrDecoration, Color>("rendererColor");
             enabledRef = AccessTools.FieldRefAccess<scrDecoration, bool>("rendererEnabled");
+            PatchEvents(h);
         }
 
         static void SwapPrefix(scrDecorationManager __instance, out List<scrDecoration> __state)
         {
             __state = null;
-            if (!SkipActive || inst.keep == null || __instance != inst.plan.Manager) return;
+            if (!SkipActive || __instance != inst.plan.Manager) return;
             __state = __instance.allDecorations;
             __instance.allDecorations = inst.keep;
         }
@@ -121,57 +134,72 @@ namespace DecoRenderer
 
         static void DirtyPostfix(scrVisualDecoration __instance)
         {
-            if (inst != null && inst.index.TryGetValue(__instance, out int k) && !inst.dirtyFlag[k])
-            {
-                inst.dirtyFlag[k] = true;
-                inst.dirty.Add(k);
-            }
+            if (inst != null && inst.index.TryGetValue(__instance, out int k)) inst.MarkStatic(k);
         }
 
         public static void Start(Plan p)
         {
             Stop();
             if (p == null || !p.Valid || p.FinalOwned == 0) return;
+            if (!Mod.Patched) { Log.Error("미러 그리기: 패치가 실패해 시작하지 않음"); return; }
             if (!ShaderBundle.Load()) { Log.Error("미러 그리기: " + ShaderBundle.Error); return; }
             p.EnsureAtlas();
             var go = new GameObject("DecoRenderer.Mirror");
             inst = go.AddComponent<MirrorRenderer>();
-            inst.Init(p);
+            try { inst.Init(p); }
+            catch (System.Exception e) { Log.Error("미러 그리기 시작 실패", e); Stop(); }
         }
 
         public static void Stop()
         {
             if (inst == null) return;
             var go = inst.gameObject;
-            inst.Shutdown();
+            var m = inst;
             inst = null;
+            m.Shutdown();
             Destroy(go);
         }
 
         public static void Toggle()
         {
+            if (inst == null) return;
+            if (!inst.verifyMode) { Log.Info("원래 그림 보기는 상태 비교 모드에서만 됩니다(1e부터 원래 이동 이벤트를 실행하지 않음)."); return; }
             ShowOurs = !ShowOurs;
-            if (inst != null) inst.ApplyShow();
+            inst.ApplyShow();
         }
 
         void Init(Plan p)
         {
             plan = p;
+            verifyMode = Mod.Settings.Verify;
+            if (!verifyMode) ShowOurs = true;
             n = p.Sort.DrawOrder.Count;
-            states = new DecoState[n];
-            instBuf = new ComputeBuffer(Mathf.Max(1, n), DecoInst.Stride, ComputeBufferType.Structured);
-            stateBuf = new ComputeBuffer(Mathf.Max(1, n), DecoState.Stride, ComputeBufferType.Structured);
-            kernel = ShaderBundle.Eval.FindKernel("Eval");
+            int cap = Mathf.Max(1, n);
+            instBuf = new ComputeBuffer(cap, DecoInst.Stride, ComputeBufferType.Structured);
+            staticBuf = new ComputeBuffer(cap, DecoStatic.Stride, ComputeBufferType.Structured);
+            trackBuf = new ComputeBuffer(cap * TR, 16, ComputeBufferType.Structured);
+            probeBuf = new ComputeBuffer(probeT.Length, 4, ComputeBufferType.Structured);
+            var cs = ShaderBundle.Eval;
+            kEval = cs.FindKernel("EvalTracks");
+            kPatchT = cs.FindKernel("PatchTracks");
+            kPatchS = cs.FindKernel("PatchStatics");
             linear = QualitySettings.activeColorSpace == ColorSpace.Linear;
+            stat = new DecoStatic[n];
+            trk = new TrackCell[n * TR];
+            probeOf = new int[n * TR];
+            exactEnd = new bool[n * TR];
+            trackDirtyFlag = new bool[n * TR];
+            vis = new bool[n];
             srs = new SpriteRenderer[n];
             decos = new scrVisualDecoration[n];
             cache = new Cache[n];
             crel = new Matrix4x4[n];
             zs = new float[n];
             plannedOrder = new int[n];
-            dirtyFlag = new bool[n];
+            staticDirtyFlag = new bool[n];
             var trs = new Transform[n];
             var ownedSet = new HashSet<scrDecoration>();
+            for (int i = 0; i < probeOf.Length; i++) probeOf[i] = -1;
             for (int k = 0; k < n; k++)
             {
                 var v = p.Owned[p.Sort.DrawOrder[k]];
@@ -190,19 +218,30 @@ namespace DecoRenderer
                     m = Matrix4x4.TRS(t.localPosition, t.localRotation, t.localScale) * m;
                 var ct = v.childTransform;
                 crel[k] = Matrix4x4.TRS(Vector3.zero, ct.localRotation, ct.localScale) * m;
-                dirtyFlag[k] = true; dirty.Add(k);
+                int b = k * TR;
+                for (int tr = 0; tr < TR; tr++) { float val = ReadCs(v, tr); trk[b + tr] = new TrackCell(val, 0f, val, -1); }
+                ReadStatic(k);
             }
+            trackBuf.SetData(trk);
+            staticBuf.SetData(stat);
             keep = new List<scrDecoration>();
             foreach (var d in p.Manager.allDecorations) if (!ownedSet.Contains(d)) keep.Add(d);
-            taa = new TransformAccessArray(trs);
-            mats = new NativeArray<Matrix4x4>(n, Allocator.Persistent);
-            try { IJobParallelForTransformExtensions.EarlyJobInit<ReadMatrices>(); }
-            catch (System.Exception e) { jobOk = false; Log.Error("미러: 잡 준비 실패, 메인 스레드로 읽음", e); }
-            refInst = new DecoInst[n];
-            gpuRef = new DecoInst[n];
+            if (verifyMode)
+            {
+                states = new DecoState[n];
+                taa = new TransformAccessArray(trs);
+                mats = new NativeArray<Matrix4x4>(n, Allocator.Persistent);
+                try { IJobParallelForTransformExtensions.EarlyJobInit<ReadMatrices>(); }
+                catch (System.Exception e) { jobOk = false; Log.Error("미러: 잡 준비 실패, 메인 스레드로 읽음", e); }
+                refInst = new DecoInst[n];
+                gpuRef = new DecoInst[n];
+            }
             CameraCapture.Capture();
+            BuildPieces();
+            piecesDirty = false;
+            Assign();
             ApplyShow();
-            Log.Info($"미러 그리기 시작(1d GPU 계산): 장식 {n}, 구간 {p.Sort.Segments.Count}, 장식 갱신에서 뺀 수 {n}, 색 공간 {QualitySettings.activeColorSpace}");
+            Log.Info($"미러 그리기 시작(1e 구간): 장식 {n}, 구간 {p.Sort.Segments.Count}, 조각 {pieces.Count}, 모드 {(verifyMode ? "상태 비교(원래 실행도 함)" : "단독")}, 색 공간 {QualitySettings.activeColorSpace}");
         }
 
         void ApplyShow()
@@ -217,93 +256,147 @@ namespace DecoRenderer
             if (plan == null || (++validCheck % 30 == 0 && !plan.Valid)) { Stop(); return; }
             sw.Restart();
             ProcessDirty();
-            Fill();
-            stateBuf.SetData(states, 0, 0, n);
+            if (piecesDirty)
+            {
+                piecesDirty = false;
+                BuildPieces();
+                if (!SamePieces()) Assign();
+            }
             var cs = ShaderBundle.Eval;
-            cs.SetBuffer(kernel, "_State", stateBuf);
-            cs.SetBuffer(kernel, "_DecoOut", instBuf);
+            FlushPatches(cs);
+            if (probeBuf.count < probeT.Length)
+            {
+                probeBuf.Release();
+                probeBuf = new ComputeBuffer(probeT.Length, 4, ComputeBufferType.Structured);
+            }
+            if (slotHigh > 0) probeBuf.SetData(probeT, 0, 0, slotHigh);
+            cs.SetBuffer(kEval, "_Static", staticBuf);
+            cs.SetBuffer(kEval, "_Track", trackBuf);
+            cs.SetBuffer(kEval, "_Probe", probeBuf);
+            cs.SetBuffer(kEval, "_DecoOut", instBuf);
             cs.SetInt("_DecoCount", n);
+            cs.SetInt("_Linear", linear ? 1 : 0);
+            cs.SetFloat("_Aspect", (float)Screen.height / (float)Screen.width);
             cs.SetVector("_Cam", CameraCapture.Cam);
             cs.SetMatrix("_InvVP", CameraCapture.InvVP);
-            cs.Dispatch(kernel, (n + 63) / 64, 1, 1);
-            if (!SamePieces()) Assign();
+            cs.Dispatch(kEval, (n + 63) / 64, 1, 1);
             sw.Stop();
             msSum += sw.Elapsed.TotalMilliseconds;
-            if (Mod.Settings.Verify && ++verifyFrames >= 60 && !readbackPending) { verifyFrames = 0; Verify(); }
+            if (verifyMode && Mod.Settings.Verify && ++verifyFrames >= 60 && !readbackPending) { verifyFrames = 0; Verify(); }
             if (++frames >= 120)
             {
-                Status = $"미러(1d): 장식 {n}, 조각 {pieces.Count}, 재배정 {assigns}회, 프레임당 {msSum / frames:0.00}ms, 깊이 바뀜 {depthMoved}, 장식 갱신 {(SkipActive ? "뺌" : "원래대로")}, 보기 {(ShowOurs ? "우리 그림" : "원래 그림")}";
+                Status = $"미러(1e): 장식 {n}, 조각 {pieces.Count}, 재배정 {assigns}회, 프레임당 {msSum / frames:0.00}ms, "
+                    + $"이벤트 {events}회(대상 {eventTargets}), 탐침 {LiveSlots()}개, 구간 칸 고침 {patchedTracks}/전체 올림 {fullUploads}, 고정값 고침 {patchedStatics}, 깊이 바뀜 {depthMoved}, "
+                    + $"모드 {(verifyMode ? "상태 비교" : "단독")}, 보기 {(ShowOurs ? "우리 그림" : "원래 그림")}";
                 frames = 0; msSum = 0;
             }
         }
 
-        // 스프라이트·보임·깊이를 바꾸는 setter가 불린 장식만 다시 읽는다.
+        // ---- 고정값 ----
+        void MarkStatic(int k)
+        {
+            if (staticDirtyFlag[k]) return;
+            staticDirtyFlag[k] = true;
+            staticDirty.Add(k);
+        }
+
+        void MarkTrack(int idx)
+        {
+            if (trackDirtyFlag[idx]) return;
+            trackDirtyFlag[idx] = true;
+            trackDirty.Add(idx);
+        }
+
+        // 스프라이트·보임·깊이·크기 배율 등을 바꾸는 호출이 있었던 장식만 다시 읽는다.
         void ProcessDirty()
         {
-            for (int i = 0; i < dirty.Count; i++)
+            for (int i = 0; i < staticDirty.Count; i++)
             {
-                int k = dirty[i];
-                dirtyFlag[k] = false;
+                int k = staticDirty[i];
+                ReadStatic(k);
                 var sr = srs[k];
-                if (sr == null) continue;
-                var sp = sr.sprite;
-                if (sp == null) cache[k].sprite = null;
-                else if (!ReferenceEquals(cache[k].sprite, sp)) Refresh(k, sp);
-                if (sr.sortingOrder != plannedOrder[k]) { plannedOrder[k] = sr.sortingOrder; depthMoved++; }   // 정렬 구간 옮기기는 1f
+                if (sr != null && sr.sortingOrder != plannedOrder[k]) { plannedOrder[k] = sr.sortingOrder; depthMoved++; }   // 정렬 구간 옮기기는 1f
             }
-            dirty.Clear();
+            // staticDirty는 FlushPatches가 올린 뒤 비운다.
         }
 
-        void Fill()
+        void ReadStatic(int k)
         {
-            prev.Clear(); prev.AddRange(pieces);
-            pieces.Clear();
-            var segs = plan.Sort.Segments;
-            int segIdx = 0, segEnd = segs.Count > 0 ? segs[0].count : 0;
-            long curKey = long.MinValue;
-            for (int k = 0; k < n; k++)
-            {
-                bool segStart = k == 0;
-                while (k >= segEnd && segIdx + 1 < segs.Count) { segIdx++; segEnd = segs[segIdx].start + segs[segIdx].count; segStart = true; }
-
-                var v = decos[k];
-                ref var c = ref cache[k];
-                ref var st = ref states[k];
-                bool visible = v != null && c.sprite != null && enabledRef(v);
-                if (!visible)
-                {
-                    st.flags = 0;
-                    if (segStart || curKey == long.MinValue) StartPiece(ref curKey, curKey == long.MinValue ? 0 : curKey, k, segIdx, null, Vector4.zero);
-                    else Extend();
-                    continue;
-                }
-                if (segStart || c.key != curKey) StartPiece(ref curKey, c.key, k, segIdx, c.tex, c.texel);
-                else Extend();
-                WriteState(k, v, ref c, ref st);
-            }
-        }
-
-        void WriteState(int k, scrVisualDecoration v, ref Cache c, ref DecoState st)
-        {
+            var v = decos[k];
+            var sr = srs[k];
+            ref var c = ref cache[k];
+            long oldKey = c.key;
+            var sp = sr != null ? sr.sprite : null;
+            if (sp == null) c.sprite = null;
+            else if (!ReferenceEquals(c.sprite, sp)) Refresh(k, sp);
+            bool visible = v != null && c.sprite != null && enabledRef(v);
+            if (visible != vis[k] || (visible && c.key != oldKey)) piecesDirty = true;
+            vis[k] = visible;
+            ref var s = ref stat[k];
+            s.lo = c.lo; s.ax = c.ax; s.ay = c.ay;
+            s.uvRect = c.uvRect;
+            s.z = zs[k];
+            if (v == null) { s.flags = 0; return; }
+            s.tsm = v.trueScaleMultiplier;
+            s.tex = v.textureScaleMultiplier;
+            s.cropped = v.croppedPivotOffset;
+            s.startRot = v.startRot;
             var par = v.parallax;
-            Vector2 tsm = v.trueScaleMultiplier;
-            st.pivot = v.pivotPosVec;
-            st.mult = new Vector2(par.multiplier_x, par.multiplier_y);
-            st.parOff = v.parallaxOffset * tsm / v.textureScaleMultiplier;
-            st.scale = v.scaleVec * tsm;
-            st.childLocal = (v.pivotOffsetVec + v.croppedPivotOffset) / tsm;
-            st.screenRel = par.screenRelativePos;
-            // GPU sin/cos는 큰 각도에서 정밀도가 떨어진다. 같은 float 값을 double로 정확히 360도 안으로 줄인다.
-            double deg = (double)(v.startRot + v.rotAngle);
-            st.rot = (float)(deg - 360.0 * System.Math.Round(deg / 360.0));
-            st.z = zs[k];
-            var col = colorRef(v);   // 장식이 spriteRenderer.color에 넣는 값 (ApplyColor)
-            if (linear) col = new Color(Mathf.GammaToLinearSpace(col.r), Mathf.GammaToLinearSpace(col.g), Mathf.GammaToLinearSpace(col.b), col.a);
-            st.color = new Vector4(col.r, col.g, col.b, col.a);
-            st.uvRect = c.uvRect;
-            st.lo = c.lo; st.ax = c.ax; st.ay = c.ay;
-            st.flags = DecoInst.Visible | (v.smoothing ? 0u : DecoInst.Point) | (c.page << 8)
-                | (v.lockScale ? DecoState.LockScale : 0u) | (v.lockRotation ? DecoState.LockRot : 0u) | (par.clampToScreen ? DecoState.Clamp : 0u);
+            s.flags = (visible ? DecoInst.Visible : 0u) | (v.smoothing ? 0u : DecoInst.Point) | (c.page << 8)
+                | (v.lockScale ? DecoState.LockScale : 0u) | (v.lockRotation ? DecoState.LockRot : 0u)
+                | (par != null && par.clampToScreen ? DecoState.Clamp : 0u)
+                | (v.placementType == DecPlacementType.CameraAspect ? DecoStatic.Aspect : 0u);
+        }
+
+        void FlushPatches(ComputeShader cs)
+        {
+            if (trackDirty.Count > 0)
+            {
+                int cnt = trackDirty.Count;
+                if (cnt * 4 > trk.Length) { trackBuf.SetData(trk); fullUploads++; }
+                else
+                {
+                    if (tpatch.Length < cnt) tpatch = new TrackPatch[NextPow2(cnt)];
+                    for (int i = 0; i < cnt; i++) { int idx = trackDirty[i]; tpatch[i].idx = (uint)idx; tpatch[i].v = trk[idx]; }
+                    EnsureBuf(ref trackPatchBuf, tpatch.Length, TrackPatch.Stride);
+                    trackPatchBuf.SetData(tpatch, 0, 0, cnt);
+                    cs.SetBuffer(kPatchT, "_TrackRW", trackBuf);
+                    cs.SetBuffer(kPatchT, "_TrackPatch", trackPatchBuf);
+                    cs.SetInt("_PatchCount", cnt);
+                    cs.Dispatch(kPatchT, (cnt + 63) / 64, 1, 1);
+                    patchedTracks += cnt;
+                }
+                for (int i = 0; i < cnt; i++) trackDirtyFlag[trackDirty[i]] = false;
+                trackDirty.Clear();
+            }
+            if (staticDirty.Count > 0)
+            {
+                int cnt = staticDirty.Count;
+                if (cnt * 4 > n) staticBuf.SetData(stat);
+                else
+                {
+                    if (spatch.Length < cnt) spatch = new StaticPatch[NextPow2(cnt)];
+                    for (int i = 0; i < cnt; i++) { int k = staticDirty[i]; spatch[i].idx = (uint)k; spatch[i].s = stat[k]; }
+                    EnsureBuf(ref staticPatchBuf, spatch.Length, StaticPatch.Stride);
+                    staticPatchBuf.SetData(spatch, 0, 0, cnt);
+                    cs.SetBuffer(kPatchS, "_StaticRW", staticBuf);
+                    cs.SetBuffer(kPatchS, "_StaticPatch", staticPatchBuf);
+                    cs.SetInt("_PatchCount", cnt);
+                    cs.Dispatch(kPatchS, (cnt + 63) / 64, 1, 1);
+                }
+                patchedStatics += cnt;
+                for (int i = 0; i < cnt; i++) staticDirtyFlag[staticDirty[i]] = false;
+                staticDirty.Clear();
+            }
+        }
+
+        static int NextPow2(int x) { int s = 64; while (s < x) s <<= 1; return s; }
+
+        static void EnsureBuf(ref ComputeBuffer b, int count, int stride)
+        {
+            if (b != null && b.count >= count) return;
+            b?.Release();
+            b = new ComputeBuffer(count, stride, ComputeBufferType.Structured);
         }
 
         // 스프라이트가 바뀌었을 때만: 텍스처 자리(쪽 배열/원본), UV, childTransform 공간의 사각형
@@ -340,7 +433,30 @@ namespace DecoRenderer
             c.lo = new Vector2(lo.x, lo.y); c.ax = new Vector2(ax.x, ax.y); c.ay = new Vector2(ay.x, ay.y);
         }
 
-        // ---- 상태 비교 (설계 6장 1): CPU 식 = 실제 행렬? GPU 결과 = CPU 식? ----
+        // ---- 상태 비교 (설계 6장 1): 원래 실행이 만든 C# 상태로 CPU 식 계산 = 실제 행렬? GPU(구간) 결과 = CPU 식? ----
+        // 1d 방식으로 C# 상태 필드를 읽는다. 비교할 때만 쓴다.
+        void WriteState(int k, scrVisualDecoration v, ref Cache c, ref DecoState st)
+        {
+            var par = v.parallax;
+            Vector2 tsm = v.trueScaleMultiplier;
+            st.pivot = v.pivotPosVec;
+            st.mult = new Vector2(par.multiplier_x, par.multiplier_y);
+            st.parOff = v.parallaxOffset * tsm / v.textureScaleMultiplier;
+            st.scale = v.scaleVec * tsm;
+            st.childLocal = (v.pivotOffsetVec + v.croppedPivotOffset) / tsm;
+            st.screenRel = par.screenRelativePos;
+            double deg = (double)(v.startRot + v.rotAngle);
+            st.rot = (float)(deg - 360.0 * System.Math.Round(deg / 360.0));
+            st.z = zs[k];
+            var col = colorRef(v);   // 장식이 spriteRenderer.color에 넣는 값 (ApplyColor)
+            if (linear) col = new Color(Mathf.GammaToLinearSpace(col.r), Mathf.GammaToLinearSpace(col.g), Mathf.GammaToLinearSpace(col.b), col.a);
+            st.color = new Vector4(col.r, col.g, col.b, col.a);
+            st.uvRect = c.uvRect;
+            st.lo = c.lo; st.ax = c.ax; st.ay = c.ay;
+            st.flags = DecoInst.Visible | (v.smoothing ? 0u : DecoInst.Point) | (c.page << 8)
+                | (v.lockScale ? DecoState.LockScale : 0u) | (v.lockRotation ? DecoState.LockRot : 0u) | (par.clampToScreen ? DecoState.Clamp : 0u);
+        }
+
         static Vector2 Rot(Vector2 v, float c, float s) => new Vector2(c * v.x - s * v.y, s * v.x + c * v.y);
 
         static void EvalCpu(in DecoState st, Vector4 cam, Matrix4x4 invVP, out DecoInst o)
@@ -370,6 +486,12 @@ namespace DecoRenderer
         static float Err(in DecoInst a, in DecoInst b) =>
             Mathf.Max((a.origin - b.origin).magnitude, Mathf.Max((a.axisX - b.axisX).magnitude, (a.axisY - b.axisY).magnitude));
 
+        static float ColErr(in DecoInst a, in DecoInst b)
+        {
+            var d = a.color - b.color;
+            return Mathf.Max(Mathf.Max(Mathf.Abs(d.x), Mathf.Abs(d.y)), Mathf.Max(Mathf.Abs(d.z), Mathf.Abs(d.w)));
+        }
+
         void Verify()
         {
             // 1) CPU 식 vs 실제 행렬 (원래 갱신이 이번 프레임에 돈 보이는 장식만)
@@ -383,12 +505,13 @@ namespace DecoRenderer
             int compared = 0, bad = 0, worst = -1; float maxErr = 0f;
             for (int k = 0; k < n; k++)
             {
-                if ((states[k].flags & DecoInst.Visible) == 0) { refInst[k] = default; continue; }
+                var v = decos[k];
+                if (!vis[k] || v == null) { states[k] = default; refInst[k] = default; continue; }
+                WriteState(k, v, ref cache[k], ref states[k]);
                 EvalCpu(states[k], cam, invVP, out refInst[k]);
                 if (states[k].color.w <= 0f) continue;
                 var sp = cache[k].sprite;
                 if (sp == null) continue;
-                // 실제: 스프라이트 렌더러 월드 행렬로 만든 사각형 (1c와 같은 방법)
                 var m = mats[k];
                 float ppu = sp.pixelsPerUnit; var rect = sp.rect; var piv = sp.pivot;
                 var a = default(DecoInst);
@@ -403,13 +526,8 @@ namespace DecoRenderer
             }
             string worstName = worst >= 0 && decos[worst] != null ? decos[worst].name : "-";
             string cpuLine = $"CPU식-실제: 비교 {compared}, 1e-3 넘음 {bad}, 최대 {maxErr:G3} ({worstName})";
-            if (worst >= 0 && maxErr > 1e-3f)
-            {
-                var v = decos[worst]; var st = states[worst];
-                Log.Info($"[비교] 가장 큰 차이 '{v.name}': 배치 {v.placementType} 시차 {st.mult} lockScale {v.lockScale} lockRot {v.lockRotation} 회전 {st.rot} 크기 {st.scale} 자식 {st.childLocal}");
-            }
 
-            // 2) GPU 결과 vs CPU 식: 같은 프레임 버퍼를 비동기로 읽는다
+            // 2) GPU(구간·탐침) 결과 vs 원래 실행이 만든 C# 상태로 계산한 값: 같은 프레임 버퍼를 비동기로 읽는다
             System.Array.Copy(refInst, gpuRef, n);
             readbackPending = true;
             AsyncGPUReadback.Request(instBuf, req =>
@@ -417,29 +535,68 @@ namespace DecoRenderer
                 readbackPending = false;
                 if (inst != this || req.hasError) return;
                 var data = req.GetData<DecoInst>();
-                int cmp = 0, gbad = 0, gworst = -1; float gmax = 0f;
+                int cmp = 0, gbad = 0, cbad = 0, vbad = 0, gworst = -1, cworst = -1; float gmax = 0f, cmax = 0f;
                 for (int k = 0; k < n && k < data.Length; k++)
                 {
-                    if ((gpuRef[k].flags & DecoInst.Visible) == 0 || gpuRef[k].color.w <= 0f) continue;
+                    var rr = gpuRef[k]; var g = data[k];
+                    bool rv = (rr.flags & DecoInst.Visible) != 0, gv = (g.flags & DecoInst.Visible) != 0;
+                    if (rv != gv) { vbad++; continue; }
+                    if (!rv) continue;
+                    float ce = ColErr(rr, g);
+                    if (ce > 1f / 255f) cbad++;
+                    if (ce > cmax) { cmax = ce; cworst = k; }
+                    if (rr.color.w <= 0f) continue;
                     // float 상대 오차로 본다: 좌표가 클수록 같은 식이어도 GPU/CPU 반올림 차이가 커진다.
-                    var rr = gpuRef[k];
                     float mag = Mathf.Max(1f, rr.origin.magnitude + rr.axisX.magnitude + rr.axisY.magnitude);
-                    float e = Err(rr, data[k]) / mag;
+                    float e = Err(rr, g) / mag;
                     cmp++;
                     if (e > 1e-4f) gbad++;
                     if (e > gmax) { gmax = e; gworst = k; }
                 }
-                if (gworst >= 0 && gmax > 1e-4f)
-                {
-                    var r = gpuRef[gworst]; var g = data[gworst];
-                    Log.Info($"[비교] GPU 가장 큰 차이 '{(decos[gworst] != null ? decos[gworst].name : "-")}': CPU 원점 {r.origin} 축 {r.axisX}/{r.axisY}, GPU 원점 {g.origin} 축 {g.axisX}/{g.axisY}");
-                }
-                VerifyStatus = cpuLine + $" | GPU-CPU식(상대): 비교 {cmp}, 1e-4 넘음 {gbad}, 최대 {gmax:G3}";
+                if (gworst >= 0 && gmax > 1e-4f) LogWorst("위치", gworst, gpuRef[gworst], data[gworst]);
+                if (cworst >= 0 && cmax > 1f / 255f) LogWorst("색", cworst, gpuRef[cworst], data[cworst]);
+                VerifyStatus = cpuLine + $" | GPU구간-원래(상대): 비교 {cmp}, 1e-4 넘음 {gbad}, 최대 {gmax:G3} | 색 1/255 넘음 {cbad}, 최대 {cmax:G3} | 보임 다름 {vbad}";
                 Log.Info("[비교] " + VerifyStatus);
             });
         }
 
+        void LogWorst(string what, int k, in DecoInst r, in DecoInst g)
+        {
+            var v = decos[k];
+            string tracks = "";
+            int b = k * TR;
+            for (int tr = 0; tr < TR; tr++)
+            {
+                var t = trk[b + tr];
+                tracks += $" {tr}:{(t.probe >= 0 ? $"[{t.start:G6}+{t.change:G6}*t{t.probe}={(t.probe < probeT.Length ? probeT[t.probe] : -1f):G6}]" : t.end.ToString("G6"))}";
+            }
+            Log.Info($"[비교] GPU {what} 가장 큰 차이 '{(v != null ? v.name : "-")}': 원래 원점 {r.origin} 축 {r.axisX}/{r.axisY} 색 {r.color}, GPU 원점 {g.origin} 축 {g.axisX}/{g.axisY} 색 {g.color}; 구간{tracks}");
+        }
+
         // ---- 조각 ----
+        void BuildPieces()
+        {
+            prev.Clear(); prev.AddRange(pieces);
+            pieces.Clear();
+            var segs = plan.Sort.Segments;
+            int segIdx = 0, segEnd = segs.Count > 0 ? segs[0].count : 0;
+            long curKey = long.MinValue;
+            for (int k = 0; k < n; k++)
+            {
+                bool segStart = k == 0;
+                while (k >= segEnd && segIdx + 1 < segs.Count) { segIdx++; segEnd = segs[segIdx].start + segs[segIdx].count; segStart = true; }
+                ref var c = ref cache[k];
+                if (!vis[k])
+                {
+                    if (segStart || curKey == long.MinValue) StartPiece(ref curKey, curKey == long.MinValue ? 0 : curKey, k, segIdx, null, Vector4.zero);
+                    else Extend();
+                    continue;
+                }
+                if (segStart || c.key != curKey) StartPiece(ref curKey, c.key, k, segIdx, c.tex, c.texel);
+                else Extend();
+            }
+        }
+
         void StartPiece(ref long curKey, long key, int start, int seg, Texture tex, Vector4 texel)
         {
             curKey = key;
@@ -530,30 +687,54 @@ namespace DecoRenderer
             return m;
         }
 
-        // 장식 갱신을 원래대로 돌리고, 건너뛴 동안 멈춰 있던 위치를 한 번 갱신해 원래 그림이 바로 맞게 한다.
+        // 원래 경로로 돌아간다: 살아 있는 탐침을 멈춰 그 순간 값을 C# 상태에 넣고, 원래 렌더러를 켜고, 변환을 한 번 갱신한다.
         void Shutdown()
         {
+            if (shutDown) return;
+            KillProbes();
+            shutDown = true;
             keep = null;
             foreach (var sr in hidden) if (sr != null) sr.forceRenderingOff = false;
             hidden.Clear();
-            if (decos != null)
-                foreach (var v in decos)
-                    if (v != null) { try { if (v.GetVisible()) v.UpdatePosition(); } catch { } }
+            if (decos != null && !verifyMode)
+            {
+                selfCall = true;
+                try
+                {
+                    for (int k = 0; k < decos.Length; k++)
+                    {
+                        var v = decos[k];
+                        if (v == null) continue;
+                        try
+                        {
+                            v.SetPosition(v.pivotPosVec, v.pivotOffsetVec);   // 화면 고정·UpdatePosition(회전·크기 포함)까지
+                            if (srs[k] != null) srs[k].color = colorRef(v);
+                        }
+                        catch { }
+                    }
+                }
+                finally { selfCall = false; }
+            }
             foreach (var po in pool) if (po.mat != null) Destroy(po.mat);
             pool.Clear();
             foreach (var m in meshes.Values) if (m != null) Destroy(m);
             meshes.Clear();
             instBuf?.Release(); instBuf = null;
-            stateBuf?.Release(); stateBuf = null;
+            staticBuf?.Release(); staticBuf = null;
+            trackBuf?.Release(); trackBuf = null;
+            probeBuf?.Release(); probeBuf = null;
+            trackPatchBuf?.Release(); trackPatchBuf = null;
+            staticPatchBuf?.Release(); staticPatchBuf = null;
             if (taa.isCreated) taa.Dispose();
             if (mats.IsCreated) mats.Dispose();
             Status = ""; VerifyStatus = "";
-            Log.Info("미러 그리기 끝");
+            Log.Info($"미러 그리기 끝: 이벤트 {events}회, 대상 {eventTargets}");
         }
 
         void OnDestroy()
         {
-            if (inst == this) { Shutdown(); inst = null; }
+            if (inst == this) inst = null;
+            Shutdown();
         }
     }
 }

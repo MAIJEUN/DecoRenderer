@@ -21,6 +21,9 @@ namespace DecoRenderer
             Settings = Settings.Load(modDir);
         }
 
+        /// <summary>패치가 모두 성공했는지. 실패하면 전부 되돌리므로 미러 그리기도 시작하지 않는다.</summary>
+        public static bool Patched;
+
         public static void Enable()
         {
             if (Enabled) return;
@@ -30,10 +33,12 @@ namespace DecoRenderer
                 UpperBound.Patch(harmony);
                 RenderPlan.Patch(harmony);
                 MirrorRenderer.Patch(harmony);
+                Patched = true;
             }
             catch (Exception e)
             {
-                Log.Error("패치 실패, 상한 측정은 꺼진다", e);
+                Log.Error("패치 실패, 상한 측정과 미러 그리기는 꺼진다", e);
+                Patched = false;
                 Unpatch();
             }
             runnerObj = new GameObject("DecoRenderer.Runner");
@@ -54,6 +59,7 @@ namespace DecoRenderer
             RenderPlan.Clear();
             if (runnerObj != null) UnityEngine.Object.Destroy(runnerObj);
             runnerObj = null;
+            Patched = false;
             Unpatch();
             harmony = null;
         }

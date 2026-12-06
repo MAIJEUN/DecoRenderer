@@ -1,6 +1,9 @@
 // 장식 상태 계산. 1a는 연결 시험용 커널만 있다.
 #pragma kernel TestGrid
 #pragma kernel Eval
+#pragma kernel EvalTracks
+#pragma kernel PatchTracks
+#pragma kernel PatchStatics
 #include "DecoCommon.hlsl"
 
 RWStructuredBuffer<DecoInst> _DecoOut;
@@ -67,4 +70,98 @@ void Eval(uint3 id : SV_DispatchThreadID)
     o.color = st.color;
     o.uvRect = st.uvRect;
     _DecoOut[i] = o;
+}
+
+
+// ---- 1e: 고정값 + 구간 + 탐침 진행률 + 카메라 → 사각형 ----
+StructuredBuffer<DecoStatic> _Static;
+StructuredBuffer<uint4> _Track;
+StructuredBuffer<float> _Probe;   // 탐침(이벤트당 DOTween 트윈 하나)의 현재 이징 값
+float _Aspect;                    // Screen.height / Screen.width (CameraAspect 배치)
+uint _Linear;
+
+float TV(uint b, uint k)
+{
+    uint4 t = _Track[b + k];
+    int p = (int)t.w;
+    return p < 0 ? asfloat(t.z) : asfloat(t.x) + asfloat(t.y) * _Probe[p];   // DOTween: 시작 + 변화량 × Ease(t)
+}
+
+float ToLinear(float c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+
+[numthreads(64, 1, 1)]
+void EvalTracks(uint3 id : SV_DispatchThreadID)
+{
+    uint i = id.x;
+    if (i >= _DecoCount) return;
+    DecoStatic st = _Static[i];
+    DecoInst o;
+    o.flags = st.flags & ~(ST_LOCKSCALE | ST_LOCKROT | ST_CLAMP | ST_ASPECT);
+    o.z = st.z;
+    o.uvRect = st.uvRect;
+    if ((st.flags & DECO_VISIBLE) == 0)
+    {
+        o.axisX = 0; o.axisY = 0; o.origin = 0; o.color = 0;
+        _DecoOut[i] = o;
+        return;
+    }
+    uint b = i * TRACKS;
+    float2 pivot = float2(TV(b, TR_POSX), TV(b, TR_POSY));
+    float2 pivOff = float2(TV(b, TR_PIVX), TV(b, TR_PIVY));
+    float lf = (st.flags & ST_LOCKSCALE) ? _Cam.w : 1.0;
+    float2 pos;
+    if (st.flags & ST_CLAMP)
+    {
+        // UpdateScreenClamp: (pivotPosVec + pivotOffsetVec) / 20 + 0.5
+        float2 v = pivot + pivOff;
+        if (st.flags & ST_ASPECT) v.x *= _Aspect;
+        float2 sr = v / 20.0 + float2(0.5, 0.5);
+        float4 w = mul(_InvVP, float4(sr * 2.0 - 1.0, 0.0, 1.0));
+        pos = w.xy / w.w;
+    }
+    else
+    {
+        float2 mult = float2(TV(b, TR_PARX), TV(b, TR_PARY));
+        pos = (_Cam.xy - pivot) * mult + pivot;
+    }
+    float2 parOff = float2(TV(b, TR_POFFX), TV(b, TR_POFFY)) * st.tsm / st.tex;
+    pos += parOff * lf;
+    // 360도 안으로 줄인 뒤 cos/sin (큰 각도에서 GPU sin 정밀도 문제)
+    float deg = st.startRot + TV(b, TR_ROT);
+    deg -= 360.0 * round(deg / 360.0);
+    deg += (st.flags & ST_LOCKROT) ? _Cam.z : 0.0;
+    float r = radians(deg);
+    float c = cos(r), s = sin(r);
+    float2 sc = float2(TV(b, TR_SCX), TV(b, TR_SCY)) * st.tsm * lf;
+    float2 childLocal = (pivOff + st.cropped) / st.tsm;
+    o.origin = pos + Rot(sc * (childLocal + st.lo), c, s);
+    o.axisX = Rot(sc * st.ax, c, s);
+    o.axisY = Rot(sc * st.ay, c, s);
+    float4 col = float4(TV(b, TR_COLR), TV(b, TR_COLG), TV(b, TR_COLB), TV(b, TR_COLA));
+    col.a = col.a * TV(b, TR_OPAC);
+    if (_Linear) col.rgb = float3(ToLinear(col.r), ToLinear(col.g), ToLinear(col.b));
+    o.color = col;
+    _DecoOut[i] = o;
+}
+
+RWStructuredBuffer<uint4> _TrackRW;
+RWStructuredBuffer<DecoStatic> _StaticRW;
+StructuredBuffer<TrackPatch> _TrackPatch;
+StructuredBuffer<StaticPatch> _StaticPatch;
+uint _PatchCount;
+
+[numthreads(64, 1, 1)]
+void PatchTracks(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _PatchCount) return;
+    TrackPatch p = _TrackPatch[id.x];
+    _TrackRW[p.idx] = p.v;
+}
+
+[numthreads(64, 1, 1)]
+void PatchStatics(uint3 id : SV_DispatchThreadID)
+{
+    if (id.x >= _PatchCount) return;
+    StaticPatch p = _StaticPatch[id.x];
+    _StaticRW[p.idx] = p.s;
 }

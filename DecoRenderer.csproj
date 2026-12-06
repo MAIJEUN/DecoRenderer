@@ -52,6 +52,7 @@
     <Reference Include="UnityEngine.SpriteMaskModule"><HintPath>$(GameManaged)/UnityEngine.SpriteMaskModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.Physics2DModule"><HintPath>$(GameManaged)/UnityEngine.Physics2DModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="UnityEngine.AssetBundleModule"><HintPath>$(GameManaged)/UnityEngine.AssetBundleModule.dll</HintPath><Private>false</Private></Reference>
+    <Reference Include="UnityEngine.AudioModule"><HintPath>$(GameManaged)/UnityEngine.AudioModule.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="RDTools"><HintPath>$(GameManaged)/RDTools.dll</HintPath><Private>false</Private></Reference>
     <Reference Include="DOTween"><HintPath>$(GameManaged)/DOTween.dll</HintPath><Private>false</Private></Reference>
   </ItemGroup>

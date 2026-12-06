@@ -36,9 +36,49 @@ struct DecoState
     float2 pad2;
 };
 
+// ---- 1e: 고정값 + 구간 ----
+// 장식마다 잘 바뀌지 않는 값 (80바이트). C#의 DecoStatic과 순서·크기가 같아야 한다.
+struct DecoStatic
+{
+    float2 lo;         // 사각형 (0,0) 모서리: childTransform 공간
+    float2 ax;         // 사각형 +x 축
+    float2 ay;         // 사각형 +y 축
+    float2 tsm;        // trueScaleMultiplier
+    float4 uvRect;
+    float2 tex;        // textureScaleMultiplier
+    float2 cropped;    // croppedPivotOffset
+    float  startRot;
+    float  z;
+    uint   flags;      // DecoInst 플래그 + ST_* 플래그
+    uint   pad;
+};
+
+// 구간 표: 장식 i의 속성 k는 _Track[i * TRACKS + k] = (시작값, 변화량, 끝값의 float 비트, 탐침 번호 또는 -1). 정수가 비정규 float로 바뀌지 않게 uint4로 둔다.
+#define TRACKS 16
+#define TR_POSX 0
+#define TR_POSY 1
+#define TR_POFFX 2
+#define TR_POFFY 3
+#define TR_PIVX 4
+#define TR_PIVY 5
+#define TR_ROT 6
+#define TR_SCX 7
+#define TR_SCY 8
+#define TR_COLR 9
+#define TR_COLG 10
+#define TR_COLB 11
+#define TR_COLA 12
+#define TR_OPAC 13
+#define TR_PARX 14
+#define TR_PARY 15
+
+struct TrackPatch { uint idx; uint4 v; };
+struct StaticPatch { uint idx; uint3 pad; DecoStatic s; };
+
 #define ST_LOCKSCALE 4u
 #define ST_LOCKROT   8u
 #define ST_CLAMP     16u
+#define ST_ASPECT    32u
 
 #define DECO_VISIBLE 1u
 #define DECO_POINT   2u

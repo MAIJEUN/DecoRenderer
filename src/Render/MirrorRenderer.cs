@@ -15,6 +15,8 @@ namespace DecoRenderer
     /// 1e: 장식 상태는 GPU의 고정값 표 + 구간 표로 둔다. 이동 이벤트는 대상마다 트윈을 만드는 대신
     ///     이벤트당 탐침 트윈 하나와 구간 기록으로 실행한다(MirrorEvents.cs). 매 프레임 CPU 일은 탐침 값 업로드와 디스패치뿐이다.
     ///     상태 비교를 켜고 시작하면 원래 실행도 그대로 두고(이동 이벤트·장식 갱신), 원래가 만든 C# 상태와 GPU 결과를 비교한다.
+    /// 1g: 맵 단위 자동 판정(맡을 장식이 적거나 다른 모드가 장식을 패치하면 원래 경로), 곡 중에 멈추면 진행 중인 구간을 원래 트윈으로 넘겨 이어 가기,
+    ///     매 프레임 경로 할당 0(이 게임의 Mono(Boehm GC)는 GC.GetAllocatedBytesForCurrentThread가 늘 0이라 잴 수 없어, 코드에서 new·LINQ·람다·문자열을 뺐다).
     /// 상태 비교 모드에서는 Ctrl+F9로 원래/우리 그림을 바꿔 볼 수 있다.
     /// </summary>
     [DefaultExecutionOrder(32000)]
@@ -23,7 +25,11 @@ namespace DecoRenderer
         static MirrorRenderer inst;
         public static bool Running => inst != null;
         public static bool ShowOurs = true;
-        public static string Status = "", VerifyStatus = "";
+        public static string VerifyStatus = "";
+        /// <summary>설정 창이 그릴 때만 만든다(곡 중 문자열 할당을 피함).</summary>
+        public static string Status => inst != null ? inst.StatusText() : "";
+        /// <summary>마지막 판에서 미러를 시작하지 않은 이유(자동 판정 등). 시작했으면 빈 문자열.</summary>
+        public static string SkipReason = "";
 
         const long SingleFlag = 1L << 40;
         const int TR = Tr.Count;
@@ -81,7 +87,14 @@ namespace DecoRenderer
         readonly List<SpriteRenderer> hidden = new List<SpriteRenderer>();
         bool linear;
         int assigns, frames, validCheck, depthMoved, patchedTracks, patchedStatics, fullUploads;
-        double msSum;
+        double msSum, msAvg;
+        bool failed;   // DOTween 콜백 안에서 난 오류: 다음 LateUpdate에서 원래 경로로 돌린다
+
+        static readonly int idStatic = Shader.PropertyToID("_Static"), idTrack = Shader.PropertyToID("_Track"), idProbe = Shader.PropertyToID("_Probe"),
+            idDecoOut = Shader.PropertyToID("_DecoOut"), idDecoCount = Shader.PropertyToID("_DecoCount"), idLinear = Shader.PropertyToID("_Linear"),
+            idAspect = Shader.PropertyToID("_Aspect"), idCam = Shader.PropertyToID("_Cam"), idInvVP = Shader.PropertyToID("_InvVP"),
+            idTrackRW = Shader.PropertyToID("_TrackRW"), idTrackPatch = Shader.PropertyToID("_TrackPatch"), idPatchCount = Shader.PropertyToID("_PatchCount"),
+            idStaticRW = Shader.PropertyToID("_StaticRW"), idStaticPatch = Shader.PropertyToID("_StaticPatch");
         readonly Stopwatch sw = new Stopwatch();
         int kEval, kPatchT, kPatchS;
 
@@ -140,23 +153,35 @@ namespace DecoRenderer
         public static void Start(Plan p)
         {
             Stop();
-            if (p == null || !p.Valid || p.FinalOwned == 0) return;
+            SkipReason = "";
+            if (p == null || !p.Valid) { SkipReason = "계획 없음"; return; }
+            SkipReason = p.Refuse(Mod.Settings.MirrorMinOwned) ?? "";   // 설정 창에서 기준을 바꿀 수 있으므로 지금 값으로 다시 본다
+            if (SkipReason.Length > 0)
+            {
+                Log.Info($"미러 그리기 안 함(자동 판정): {SkipReason}, 원래 경로로 둠");
+                return;
+            }
             if (!Mod.Patched) { Log.Error("미러 그리기: 패치가 실패해 시작하지 않음"); return; }
             if (!ShaderBundle.Load()) { Log.Error("미러 그리기: " + ShaderBundle.Error); return; }
             p.EnsureAtlas();
             var go = new GameObject("DecoRenderer.Mirror");
             inst = go.AddComponent<MirrorRenderer>();
             try { inst.Init(p); }
-            catch (System.Exception e) { Log.Error("미러 그리기 시작 실패", e); Stop(); }
+            catch (System.Exception e) { Log.Error("미러 그리기 시작 실패", e); SkipReason = "시작 실패"; Stop(); }
         }
 
-        public static void Stop()
+        /// <summary>
+        /// 미러를 멈추고 원래 경로로 돌린다. handOff면 진행 중인 이동을 원래 트윈으로 넘겨 이어 간다(단독 모드).
+        /// 재시작·맵 나가기·에디터 복귀처럼 게임이 장식을 다시 맞추는 때에는 넘기지 않는다(넘기면 새 판에 지난 판의 이동이 남는다).
+        /// </summary>
+        public static void Stop(string reason = null, bool handOff = true)
         {
             if (inst == null) return;
             var go = inst.gameObject;
             var m = inst;
             inst = null;
-            m.Shutdown();
+            if (reason != null) Log.Info("미러 그리기 멈춤: " + reason + " → 원래 경로");
+            m.Shutdown(handOff);
             Destroy(go);
         }
 
@@ -243,7 +268,7 @@ namespace DecoRenderer
             Assign();
             ApplyShow();
             CollectRealTweens();
-            Log.Info($"미러 그리기 시작(1f): 장식 {n}, 구간 {p.Sort.Segments.Count}, 조각 {pieces.Count}, 이어받은 원래 트윈 {realTweens.Count}, 모드 {(verifyMode ? "상태 비교(원래 실행도 함)" : "단독")}, 색 공간 {QualitySettings.activeColorSpace}, 준비 {initSw.Elapsed.TotalMilliseconds:0}ms");
+            Log.Info($"미러 그리기 시작(1g): 장식 {n}, 구간 {p.Sort.Segments.Count}, 조각 {pieces.Count}, 이어받은 원래 트윈 {realTweens.Count}, 모드 {(verifyMode ? "상태 비교(원래 실행도 함)" : "단독")}, 색 공간 {QualitySettings.activeColorSpace}, 준비 {initSw.Elapsed.TotalMilliseconds:0}ms");
         }
 
         void ApplyShow()
@@ -254,8 +279,20 @@ namespace DecoRenderer
 
         void LateUpdate()
         {
+            try { Tick(); }
+            catch (System.Exception e)
+            {
+                Log.Error("미러 그리기 오류", e);
+                if (inst == this) Stop("오류");
+                return;
+            }
+        }
+
+        void Tick()
+        {
             if (Input.GetKeyDown(KeyCode.F9) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) Toggle();
-            if (plan == null || (++validCheck % 30 == 0 && !plan.Valid)) { Stop(); return; }
+            if (failed) { Stop("탐침 처리 오류"); return; }
+            if (plan == null || (++validCheck % 30 == 0 && !plan.Valid)) { Stop("장식 목록이 바뀜"); return; }
             sw.Restart();
             if (realTweens.Count > 0) FollowRealTweens();
             ProcessDirty();
@@ -273,27 +310,25 @@ namespace DecoRenderer
                 probeBuf = new ComputeBuffer(probeT.Length, 4, ComputeBufferType.Structured);
             }
             if (slotHigh > 0) probeBuf.SetData(probeT, 0, 0, slotHigh);
-            cs.SetBuffer(kEval, "_Static", staticBuf);
-            cs.SetBuffer(kEval, "_Track", trackBuf);
-            cs.SetBuffer(kEval, "_Probe", probeBuf);
-            cs.SetBuffer(kEval, "_DecoOut", instBuf);
-            cs.SetInt("_DecoCount", n);
-            cs.SetInt("_Linear", linear ? 1 : 0);
-            cs.SetFloat("_Aspect", (float)Screen.height / (float)Screen.width);
-            cs.SetVector("_Cam", CameraCapture.Cam);
-            cs.SetMatrix("_InvVP", CameraCapture.InvVP);
+            cs.SetBuffer(kEval, idStatic, staticBuf);
+            cs.SetBuffer(kEval, idTrack, trackBuf);
+            cs.SetBuffer(kEval, idProbe, probeBuf);
+            cs.SetBuffer(kEval, idDecoOut, instBuf);
+            cs.SetInt(idDecoCount, n);
+            cs.SetInt(idLinear, linear ? 1 : 0);
+            cs.SetFloat(idAspect, (float)Screen.height / (float)Screen.width);
+            cs.SetVector(idCam, CameraCapture.Cam);
+            cs.SetMatrix(idInvVP, CameraCapture.InvVP);
             cs.Dispatch(kEval, (n + 63) / 64, 1, 1);
             sw.Stop();
             msSum += sw.Elapsed.TotalMilliseconds;
             if (verifyMode && Mod.Settings.Verify && ++verifyFrames >= 60 && !readbackPending) { verifyFrames = 0; Verify(); }
-            if (++frames >= 120)
-            {
-                Status = $"미러(1e): 장식 {n}, 조각 {pieces.Count}, 재배정 {assigns}회, 프레임당 {msSum / frames:0.00}ms, "
+            if (++frames >= 120) { msAvg = msSum / frames; frames = 0; msSum = 0; }
+        }
+
+        string StatusText() => $"미러(1g): 장식 {n}, 조각 {pieces.Count}, 재배정 {assigns}회, 프레임당 {msAvg:0.00}ms, "
                     + $"이벤트 {events}회(대상 {eventTargets}), 탐침 {LiveSlots()}개, 원래 트윈 따라감 {realTweens.Count}/끝냄 {realKilled}, 구간 칸 고침 {patchedTracks}/전체 올림 {fullUploads}, 고정값 고침 {patchedStatics}, 깊이 바뀜 {depthMoved}, "
                     + $"모드 {(verifyMode ? "상태 비교" : "단독")}, 보기 {(ShowOurs ? "우리 그림" : "원래 그림")}";
-                frames = 0; msSum = 0;
-            }
-        }
 
         // ---- 고정값 ----
         void MarkStatic(int k)
@@ -363,9 +398,9 @@ namespace DecoRenderer
                     for (int i = 0; i < cnt; i++) { int idx = trackDirty[i]; tpatch[i].idx = (uint)idx; tpatch[i].v = trk[idx]; }
                     EnsureBuf(ref trackPatchBuf, tpatch.Length, TrackPatch.Stride);
                     trackPatchBuf.SetData(tpatch, 0, 0, cnt);
-                    cs.SetBuffer(kPatchT, "_TrackRW", trackBuf);
-                    cs.SetBuffer(kPatchT, "_TrackPatch", trackPatchBuf);
-                    cs.SetInt("_PatchCount", cnt);
+                    cs.SetBuffer(kPatchT, idTrackRW, trackBuf);
+                    cs.SetBuffer(kPatchT, idTrackPatch, trackPatchBuf);
+                    cs.SetInt(idPatchCount, cnt);
                     cs.Dispatch(kPatchT, (cnt + 63) / 64, 1, 1);
                     patchedTracks += cnt;
                 }
@@ -382,9 +417,9 @@ namespace DecoRenderer
                     for (int i = 0; i < cnt; i++) { int k = staticDirty[i]; spatch[i].idx = (uint)k; spatch[i].s = stat[k]; }
                     EnsureBuf(ref staticPatchBuf, spatch.Length, StaticPatch.Stride);
                     staticPatchBuf.SetData(spatch, 0, 0, cnt);
-                    cs.SetBuffer(kPatchS, "_StaticRW", staticBuf);
-                    cs.SetBuffer(kPatchS, "_StaticPatch", staticPatchBuf);
-                    cs.SetInt("_PatchCount", cnt);
+                    cs.SetBuffer(kPatchS, idStaticRW, staticBuf);
+                    cs.SetBuffer(kPatchS, idStaticPatch, staticPatchBuf);
+                    cs.SetInt(idPatchCount, cnt);
                     cs.Dispatch(kPatchS, (cnt + 63) / 64, 1, 1);
                 }
                 patchedStatics += cnt;
@@ -691,10 +726,16 @@ namespace DecoRenderer
         }
 
         // 원래 경로로 돌아간다: 살아 있는 탐침을 멈춰 그 순간 값을 C# 상태에 넣고, 원래 렌더러를 켜고, 변환을 한 번 갱신한다.
-        void Shutdown()
+        void Shutdown(bool handOff)
         {
             if (shutDown) return;
             var downSw = Stopwatch.StartNew();
+            int handed = 0;
+            if (handOff)
+            {
+                try { handed = HandOff(); }
+                catch (System.Exception e) { Log.Error("진행 중인 이동 넘기기 실패", e); }
+            }
             KillProbes();
             shutDown = true;
             keep = null;
@@ -731,14 +772,14 @@ namespace DecoRenderer
             staticPatchBuf?.Release(); staticPatchBuf = null;
             if (taa.isCreated) taa.Dispose();
             if (mats.IsCreated) mats.Dispose();
-            Status = ""; VerifyStatus = "";
-            Log.Info($"미러 그리기 끝: 이벤트 {events}회, 대상 {eventTargets}, 정리 {downSw.Elapsed.TotalMilliseconds:0}ms");
+            VerifyStatus = "";
+            Log.Info($"미러 그리기 끝: 이벤트 {events}회, 대상 {eventTargets}, 넘긴 진행 중 트윈 {handed}, 정리 {downSw.Elapsed.TotalMilliseconds:0}ms");
         }
 
         void OnDestroy()
         {
             if (inst == this) inst = null;
-            Shutdown();
+            Shutdown(false);   // 씬이 내려가는 중: 장식도 사라지므로 넘기지 않는다
         }
     }
 }

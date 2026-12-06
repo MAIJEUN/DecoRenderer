@@ -30,7 +30,7 @@ namespace DecoRenderer
             public ffxMoveDecorationsPlus mv;
         }
 
-        sealed class MoveInfo { public int[] owned; public bool foreign; }
+        sealed class MoveInfo { public int[] owned; public bool foreign; public List<scrDecoration> foreignList; }
 
         float[] probeT = new float[256];
         readonly List<Slot> slots = new List<Slot>();
@@ -43,6 +43,7 @@ namespace DecoRenderer
         readonly List<RealTween> realTweens = new List<RealTween>();
         int realKilled;
         static bool filterOwned;
+        static List<scrDecoration> filterList;   // 섞인 이벤트의 원래 실행이 볼 대상(맡지 않은 장식만, 처음 실행 때 만들어 둠)
         bool selfCall;
         int events, eventTargets;
 
@@ -84,9 +85,9 @@ namespace DecoRenderer
             try { return m.RunMove(__instance); }
             catch (Exception e)
             {
-                Log.Error("이동 이벤트 처리 실패: 원래 경로로 돌아감", e);
+                Log.Error("이동 이벤트 처리 실패", e);
                 filterOwned = false;
-                Stop();
+                Stop("이동 이벤트 처리 오류");
                 return true;
             }
         }
@@ -94,16 +95,15 @@ namespace DecoRenderer
         static Exception StartEffectFinalizer(Exception __exception)
         {
             filterOwned = false;
+            filterList = null;
             return __exception;
         }
 
-        // 섞인 이벤트: 원래 실행은 맡지 않은 대상만 보게 한다.
+        // 섞인 이벤트: 원래 실행은 맡지 않은 대상만 보게 한다(같은 순서의 미리 걸러 둔 목록, 곡 중 할당 없음).
         static void TaggedPostfix(ref IEnumerable<scrDecoration> __result)
         {
-            var m = inst;
-            if (!filterOwned || m == null || __result == null) return;
-            var idx = m.index;
-            __result = __result.Where(d => !(d is scrVisualDecoration v && idx.ContainsKey(v)));
+            if (!filterOwned || filterList == null || inst == null || __result == null) return;
+            __result = filterList;
         }
 
         // ScrubToTime(체크포인트·연습)과 Kill이 이 이벤트의 트윈을 찾을 때 탐침도 보이게 한다.
@@ -119,12 +119,12 @@ namespace DecoRenderer
         {
             if (moveInfo.TryGetValue(mv, out var info)) return info;
             var list = new List<int>();
-            bool foreign = false;
+            List<scrDecoration> others = null;
             if (mv.targetTags != null)
                 foreach (var d in plan.Manager.GetTaggedDecorations(mv.targetTags))
                     if (d is scrVisualDecoration v && index.TryGetValue(v, out int k)) list.Add(k);
-                    else foreign = true;
-            info = new MoveInfo { owned = list.ToArray(), foreign = foreign };
+                    else (others ?? (others = new List<scrDecoration>())).Add(d);
+            info = new MoveInfo { owned = list.ToArray(), foreign = others != null, foreignList = others };
             moveInfo[mv] = info;
             return info;
         }
@@ -224,7 +224,7 @@ namespace DecoRenderer
             }
 
             if (!own) return true;
-            if (info.foreign) { filterOwned = true; return true; }
+            if (info.foreign) { filterOwned = true; filterList = info.foreignList; return true; }
             return false;
         }
 
@@ -320,17 +320,168 @@ namespace DecoRenderer
         {
             if (s.finished) return;
             s.finished = true;
-            float tf = probeT[s.index];
-            foreach (int idx in s.targets)
+            try
             {
-                if (probeOf[idx] != s.index) continue;   // 뒤 이벤트가 이미 이어받음
-                var t = trk[idx];
-                float val = complete && exactEnd[idx] ? t.end : t.start + t.change * tf;
-                SetConst(idx, val);
-                if (!verifyMode) WriteCs(idx / TR, idx % TR, val);
+                float tf = probeT[s.index];
+                foreach (int idx in s.targets)
+                {
+                    if (probeOf[idx] != s.index) continue;   // 뒤 이벤트가 이미 이어받음
+                    var t = trk[idx];
+                    float val = complete && exactEnd[idx] ? t.end : t.start + t.change * tf;
+                    SetConst(idx, val);
+                    if (!verifyMode) WriteCs(idx / TR, idx % TR, val);
+                }
+                FreeSlot(s);
+                if (s.mv != null && lastProbe.TryGetValue(s.mv, out var lt) && lt == s.tween) lastProbe.Remove(s.mv);
             }
-            FreeSlot(s);
-            if (s.mv != null && lastProbe.TryGetValue(s.mv, out var lt) && lt == s.tween) lastProbe.Remove(s.mv);
+            catch (Exception e)
+            {
+                // DOTween 콜백 안이라 여기서 멈추지 않는다: 다음 LateUpdate에서 원래 경로로 돌린다.
+                if (!failed) Log.Error("탐침 끝 처리 실패", e);
+                failed = true;
+            }
+        }
+
+        // ---- 곡 중에 멈출 때: 진행 중인 구간을 원래 트윈으로 넘기기 ----
+        // 원래 StartEffect가 만들었을 트윈과 같은 시작값·끝값·길이·이징·setter로 만들고, 탐침과 같은 경과 시간으로 Goto 한다.
+        // 그 뒤의 이벤트·체크포인트·Kill은 원래 코드가 장식의 eventTweens에서 찾아 원래대로 처리한다. 단독 모드만(상태 비교 모드는 원래가 이미 돌고 있음).
+        int HandOff()
+        {
+            if (verifyMode || decos == null) return 0;
+            int made = 0;
+            var done = new HashSet<long>();
+            selfCall = true;
+            try
+            {
+                for (int si = 0; si < slots.Count; si++)
+                {
+                    var s = slots[si];
+                    if (s == null || s.finished || s.mv == null || s.tween == null || !s.tween.active) continue;
+                    float dur = s.tween.Duration(false), el = s.tween.Elapsed(false);
+                    if (!(dur > 0f) || el >= dur) continue;
+                    bool playing = TweenExtensions.IsPlaying(s.tween);
+                    for (int ti = 0; ti < s.targets.Count; ti++)
+                    {
+                        int idx = s.targets[ti];
+                        if (probeOf[idx] != s.index) continue;
+                        int k = idx / TR;
+                        var v = decos[k];
+                        if (v == null || v.eventTweens == null) continue;
+                        var type = TypeOf(idx % TR);
+                        if (!done.Add(((long)k << 8) | (long)(int)type)) continue;
+                        Tween nt;
+                        try { nt = MakeReal(v, k * TR, type, dur, s.mv.ease); }
+                        catch (Exception e) { Log.Error("트윈 넘기기 실패: " + type, e); continue; }
+                        if (nt == null) continue;
+                        v.eventTweens[type] = nt;
+                        nt.Goto(el, playing);
+                        made++;
+                    }
+                }
+            }
+            finally { selfCall = false; }
+            return made;
+        }
+
+        static TweenType TypeOf(int tr)
+        {
+            switch (tr)
+            {
+                case Tr.PosX: return TweenType.PositionX;
+                case Tr.PosY: return TweenType.PositionY;
+                case Tr.POffX: return TweenType.ParallaxOffsetX;
+                case Tr.POffY: return TweenType.ParallaxOffsetY;
+                case Tr.PivX: return TweenType.PivotX;
+                case Tr.PivY: return TweenType.PivotY;
+                case Tr.Rot: return TweenType.Rotation;
+                case Tr.ScX: return TweenType.ScaleX;
+                case Tr.ScY: return TweenType.ScaleY;
+                case Tr.Opac: return TweenType.Opacity;
+                case Tr.ParX: case Tr.ParY: return TweenType.Parallax;
+                default: return TweenType.Color;
+            }
+        }
+
+        // ffxMoveDecorationsPlus.StartEffect의 트윈과 같은 모양. 시작값은 이벤트 때 잡힌 구간 시작값이다.
+        Tween MakeReal(scrVisualDecoration dec, int b, TweenType type, float dur, Ease ease)
+        {
+            switch (type)
+            {
+                case TweenType.PositionX:
+                {
+                    float x = trk[b + Tr.PosX].start, e = trk[b + Tr.PosX].end;
+                    return DOTween.To(() => x, a => x = a, e, dur).SetEase(ease)
+                        .OnUpdate(() => dec.SetPositionX(x, dec.pivotOffsetVec)).OnComplete(() => dec.SetPositionX(e, dec.pivotOffsetVec)).Done();
+                }
+                case TweenType.PositionY:
+                {
+                    float x = trk[b + Tr.PosY].start, e = trk[b + Tr.PosY].end;
+                    return DOTween.To(() => x, a => x = a, e, dur).SetEase(ease)
+                        .OnUpdate(() => dec.SetPositionY(x, dec.pivotOffsetVec)).OnComplete(() => dec.SetPositionY(e, dec.pivotOffsetVec)).Done();
+                }
+                case TweenType.ParallaxOffsetX:
+                {
+                    float x = trk[b + Tr.POffX].start, e = trk[b + Tr.POffX].end;
+                    return DOTween.To(() => x, a => x = a, e, dur).SetEase(ease)
+                        .OnUpdate(() => dec.SetParallaxOffsetX(x)).OnComplete(() => dec.SetParallaxOffsetX(e)).Done();
+                }
+                case TweenType.ParallaxOffsetY:
+                {
+                    float x = trk[b + Tr.POffY].start, e = trk[b + Tr.POffY].end;
+                    return DOTween.To(() => x, a => x = a, e, dur).SetEase(ease)
+                        .OnUpdate(() => dec.SetParallaxOffsetY(x)).OnComplete(() => dec.SetParallaxOffsetY(e)).Done();
+                }
+                case TweenType.PivotX:
+                {
+                    float x = trk[b + Tr.PivX].start, e = trk[b + Tr.PivX].end;
+                    return DOTween.To(() => x, a => x = a, e, dur).SetEase(ease)
+                        .OnUpdate(() => dec.SetPivotX(x)).OnComplete(() => dec.SetPivotX(e)).Done();
+                }
+                case TweenType.PivotY:
+                {
+                    float x = trk[b + Tr.PivY].start, e = trk[b + Tr.PivY].end;
+                    return DOTween.To(() => x, a => x = a, e, dur).SetEase(ease)
+                        .OnUpdate(() => dec.SetPivotY(x)).OnComplete(() => dec.SetPivotY(e)).Done();
+                }
+                case TweenType.Rotation:
+                {
+                    float x = trk[b + Tr.Rot].start, e = trk[b + Tr.Rot].end;
+                    return DOTween.To(() => x, a => x = a, e, dur).SetEase(ease)
+                        .OnUpdate(() => dec.SetRotation(x)).OnComplete(() => dec.SetRotation(e)).Done();
+                }
+                case TweenType.ScaleX:
+                {
+                    // 원래는 Vector2 트윈의 X축만(AxisConstraint.X): 같은 값이 되도록 X만 바꾼다. OnComplete 없음.
+                    float x = trk[b + Tr.ScX].start, e = trk[b + Tr.ScX].end;
+                    return DOTween.To(() => x, a => { x = a; var sv = dec.scaleVec; sv.x = a; dec.SetScale(sv); }, e, dur).SetEase(ease).Done();
+                }
+                case TweenType.ScaleY:
+                {
+                    float x = trk[b + Tr.ScY].start, e = trk[b + Tr.ScY].end;
+                    return DOTween.To(() => x, a => { x = a; var sv = dec.scaleVec; sv.y = a; dec.SetScale(sv); }, e, dur).SetEase(ease).Done();
+                }
+                case TweenType.Color:
+                {
+                    var c = new Color(trk[b + Tr.ColR].start, trk[b + Tr.ColG].start, trk[b + Tr.ColB].start, trk[b + Tr.ColA].start);
+                    var e = new Color(trk[b + Tr.ColR].end, trk[b + Tr.ColG].end, trk[b + Tr.ColB].end, trk[b + Tr.ColA].end);
+                    return DOTween.To(() => c, a => c = a, e, dur).SetEase(ease)
+                        .OnUpdate(() => dec.SetColor(c)).OnComplete(() => dec.SetColor(e)).Done();
+                }
+                case TweenType.Opacity:
+                {
+                    float x = trk[b + Tr.Opac].start, e = trk[b + Tr.Opac].end;
+                    return DOTween.To(() => x, a => x = a, e, dur).SetEase(ease)
+                        .OnUpdate(() => dec.SetOpacity(x)).OnComplete(() => dec.SetOpacity(e)).Done();
+                }
+                case TweenType.Parallax:
+                {
+                    if (dec.parallax == null) return null;
+                    var p = new Vector2(trk[b + Tr.ParX].start, trk[b + Tr.ParY].start);
+                    var e = new Vector2(trk[b + Tr.ParX].end, trk[b + Tr.ParY].end);
+                    return DOTween.To(() => p, a => { p = a; dec.parallax.multiplier = a; }, e, dur).SetEase(ease).Done();
+                }
+            }
+            return null;
         }
 
         void KillProbes()

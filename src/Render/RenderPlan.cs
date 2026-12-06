@@ -18,6 +18,17 @@ namespace DecoRenderer
         public List<scrVisualDecoration> Owned;
         public SortPlan Sort;
         public int FinalOwned;
+        /// <summary>장식 수와 상관없이 이 맵을 원래 경로로 두는 이유(다른 모드의 장식 패치 등). null이면 없음.</summary>
+        public string Blocked;
+
+        /// <summary>맵 단위 판정(1g): GPU 경로를 쓰지 않는 이유, 쓰면 null. 장식 수 기준은 부를 때의 설정값으로 본다.</summary>
+        public string Refuse(int minOwned)
+        {
+            if (Blocked != null) return Blocked;
+            if (FinalOwned == 0) return "맡을 장식 없음";
+            if (FinalOwned < minOwned) return $"맡을 장식 {FinalOwned}개 < 기준 {minOwned}개";
+            return null;
+        }
         public Atlas Atlas;
         public HashSet<string> ImageTargets = new HashSet<string>();
         public List<scrDecoration> AllRef;
@@ -58,8 +69,6 @@ namespace DecoRenderer
 
     internal static class RenderPlan
     {
-        public const int MapThreshold = 2000;
-
         public static readonly List<string> LastSummary = new List<string>();
         public static Plan Current;
 
@@ -84,7 +93,7 @@ namespace DecoRenderer
 
         public static void Clear()
         {
-            MirrorRenderer.Stop();
+            MirrorRenderer.Stop(null, false);   // 맵이 바뀜
             Current?.Dispose();
             Current = null;
         }
@@ -243,8 +252,11 @@ namespace DecoRenderer
             long tTotal = sw.ElapsedMilliseconds;
 
             plan.ImageTargets = imgTargets;
-            string atlasLine = "쪽 배열: 안 만듦 (미러 그리기 꺼짐)";
-            if (Mod.Settings.Mirror && finalOwned > 0)
+            // ---- 맵 단위 판정 (1g): 원래 경로로 둘 맵이면 쪽 배열(수백 MB)도 만들지 않는다 ----
+            plan.Blocked = adm.ForeignPatches.Count > 0 ? "다른 모드가 장식 메서드를 패치함" : null;
+            string refuse = plan.Refuse(Mod.Settings.MirrorMinOwned);
+            string atlasLine = !Mod.Settings.Mirror ? "쪽 배열: 안 만듦 (미러 그리기 꺼짐)" : "쪽 배열: 안 만듦 (원래 경로 판정)";
+            if (Mod.Settings.Mirror && refuse == null)
             {
                 long t0 = sw.ElapsedMilliseconds;
                 plan.EnsureAtlas();
@@ -253,9 +265,7 @@ namespace DecoRenderer
             }
 
             // ---- 정리 ----
-            string verdict = adm.ForeignPatches.Count > 0 ? "원래 경로 (다른 모드가 장식 메서드를 패치함)"
-                : finalOwned < MapThreshold ? $"원래 경로 (맡을 장식 {finalOwned} < {MapThreshold})"
-                : "GPU 경로";
+            string verdict = refuse != null ? "원래 경로 (" + refuse + ")" : "GPU 경로";
             int s1 = 0, s10 = 0, s100 = 0, sBig = 0, maxSeg = 0;
             foreach (var s in sort.Segments)
             {

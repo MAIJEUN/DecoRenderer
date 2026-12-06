@@ -45,9 +45,17 @@ namespace DecoRenderer
                 RenderPlan.Run(Session.LevelName());
             GUILayout.EndHorizontal();
             foreach (var line in RenderPlan.LastSummary) GUILayout.Label("  " + line);
-            bool mirror = GUILayout.Toggle(s.Mirror, " 미러 그리기 (1e): 맡은 장식을 GPU 경로로 그리고, 이동 이벤트도 GPU 구간으로 실행");
+            bool mirror = GUILayout.Toggle(s.Mirror, " 미러 그리기 (1g): 맡은 장식을 GPU 경로로 그리고, 이동 이벤트도 GPU 구간으로 실행");
             if (mirror != s.Mirror) { s.Mirror = mirror; if (!mirror) MirrorRenderer.Stop(); }
             if (s.Mirror) s.Verify = GUILayout.Toggle(s.Verify, " 상태 비교: 원래 이동 이벤트·장식 계산도 같이 돌려 GPU 구간 결과와 비교 (느려짐, 판 시작 전에 켜야 함, 이때만 Ctrl+F9로 원래 그림 보기)");
+            if (s.Mirror)
+            {
+                GUILayout.BeginHorizontal();
+                GUILayout.Label(s.MirrorMinOwned > 0 ? $"  자동 판정: 맡을 장식이 {s.MirrorMinOwned}개보다 적은 맵은 원래 경로" : "  자동 판정 끔: 맡을 장식이 있으면 항상 미러", GUILayout.Width(420));
+                s.MirrorMinOwned = Mathf.RoundToInt(GUILayout.HorizontalSlider(s.MirrorMinOwned, 0f, 5000f, GUILayout.Width(200)) / 100f) * 100;
+                GUILayout.EndHorizontal();
+                if (!MirrorRenderer.Running && MirrorRenderer.SkipReason.Length > 0) GUILayout.Label("  지난 판: 미러 안 씀 (" + MirrorRenderer.SkipReason + ")");
+            }
             if (s.Mirror) GUILayout.Label("  <color=#ffcc66>미러 그리기 중에는 상한 측정(장식 끄기)을 하지 않습니다. 맵을 다시 불러와야 쪽 배열이 미리 만들어집니다.</color>");
             if (MirrorRenderer.Status.Length > 0) GUILayout.Label("  " + MirrorRenderer.Status);
             if (MirrorRenderer.VerifyStatus.Length > 0) GUILayout.Label("  " + MirrorRenderer.VerifyStatus);

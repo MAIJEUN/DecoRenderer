@@ -153,7 +153,11 @@ namespace DecoRenderer
             active = true;
             // 계획은 맵을 불러올 때 만든다. 모드를 중간에 켰거나 맵이 바뀌었으면 여기서 만든다.
             if ((Mod.Settings.PlanLog || mirror) && (RenderPlan.Current == null || !RenderPlan.Current.Valid)) RenderPlan.Run(level);
-            if (mirror) MirrorRenderer.Start(RenderPlan.Current);
+            if (mirror)
+            {
+                MirrorRenderer.Start(RenderPlan.Current);
+                if (!MirrorRenderer.Running) label = "MirrorOff";   // 자동 판정·시작 실패로 원래 경로: 기록에서 구분
+            }
             UpperBound.Begin(mode, tilesOff, out ownedCount, out totalVisual, out totalDecos);
             tilesHidden = 0; floorCount = 0;
             if (tilesOff) tilesHidden = TileHide.Begin(out floorCount);
@@ -176,7 +180,9 @@ namespace DecoRenderer
             active = false;
             UpperBound.End();
             TileHide.End();
-            MirrorRenderer.Stop();
+            // 실패·클리어는 장식이 그 자리에서 계속 움직인다(원래처럼 이어 감). 재시작·나가기·에디터 복귀는 게임이 장식을 다시 맞춘다.
+            bool keepMoving = (reason == "Fail" || reason == "Fail2" || reason == "Won") && !ADOBase.isEditingLevel;
+            MirrorRenderer.Stop(null, keepMoving);
             if (!Mod.Settings.LogFps) { abbaIndex++; return; }
             try { Write(reason); }
             catch (Exception e) { Log.Error("기록 쓰기", e); }

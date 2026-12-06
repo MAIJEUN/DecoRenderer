@@ -21,6 +21,7 @@ namespace DecoRenderer
         static float[] frameMs = new float[1 << 16];
         static float[] songSec = new float[1 << 16];
         static int count;
+        const double MinAbbaSeconds = 30;
         static int abbaIndex;        // ABBA 순서 위치(맵이 바뀌면 처음부터)
         static string abbaLevel;
         static int ownedCount, totalDecos, totalVisual;
@@ -46,7 +47,8 @@ namespace DecoRenderer
         {
             // currentState 필드는 커스텀 맵(편집기 포함)에서 갱신되지 않아 None으로 남는다. 상태 기계 값(state)을 직접 본다.
             // gameworld도 커스텀 맵에서 믿을 수 없어 쓰지 않는다. 장식 매니저가 있는 판이면 된다.
-            return c != null && scrDecorationManager.instance != null && !c.paused
+            var mgr = scrDecorationManager.instance;
+            return c != null && mgr != null && mgr.allDecorations != null && mgr.allDecorations.Count > 0 && !c.paused
                 && StateOf(c) == States.PlayerControl && !ADOBase.isEditingLevel;
         }
 
@@ -113,8 +115,7 @@ namespace DecoRenderer
         {
             var s = Mod.Settings;
             if (!s.Abba || s.Mode == UpperMode.Off) return s.Mode;
-            int i = abbaIndex;
-            if (!peekOnly) abbaIndex++;
+            int i = abbaIndex;   // 순서는 판이 제대로 기록됐을 때만 넘어간다(Write)
             // 끔, 켬, 켬, 끔 반복
             int k = i % 4;
             return (k == 1 || k == 2) ? s.Mode : UpperMode.Off;
@@ -144,7 +145,7 @@ namespace DecoRenderer
         {
             active = false;
             UpperBound.End();
-            if (!Mod.Settings.LogFps) return;
+            if (!Mod.Settings.LogFps) { abbaIndex++; return; }
             try { Write(reason); }
             catch (Exception e) { Log.Error("기록 쓰기", e); }
         }
@@ -156,7 +157,7 @@ namespace DecoRenderer
             var ms = new List<float>(count);
             for (int i = 0; i < count; i++)
                 if (songSec[i] - startSong >= Mod.Settings.WarmupSeconds) ms.Add(frameMs[i]);
-            if (ms.Count < 30) { Log.Info($"판이 너무 짧아 기록하지 않음 ({ms.Count}프레임)"); return; }
+            if (ms.Count < 30) { Log.Info($"판이 너무 짧아 기록하지 않음 ({ms.Count}프레임), 순서 그대로"); return; }
 
             double total = 0; foreach (var m in ms) total += m;
             var sorted = ms.ToArray(); Array.Sort(sorted);
@@ -206,6 +207,9 @@ namespace DecoRenderer
             Recent.Insert(0, shortLine);
             if (Recent.Count > 12) Recent.RemoveAt(Recent.Count - 1);
             Log.Info("판 끝: " + shortLine);
+            // 재시작·중간에 멈춘 짧은 판은 순서를 넘기지 않는다. 다음 판이 같은 방식으로 다시 잰다.
+            if (secs >= MinAbbaSeconds) abbaIndex++;
+            else Log.Info($"{MinAbbaSeconds}초 미만이라 끔·켬 순서는 그대로");
         }
     }
 }

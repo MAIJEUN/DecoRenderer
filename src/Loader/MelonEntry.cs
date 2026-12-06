@@ -26,7 +26,7 @@ namespace DecoRenderer
         {
             // 판 중의 키 입력은 게임 판정이 되므로 판 밖에서만 받는다.
             var c = scrController.instance;
-            bool playing = c != null && c.gameworld && c.currentState == States.PlayerControl && !c.paused;
+            bool playing = Session.StateOf(c) == States.PlayerControl && !c.paused;
             if (playing) return;
             if (Input.GetKeyDown(KeyCode.F8) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl)))
             {

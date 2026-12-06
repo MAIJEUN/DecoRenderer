@@ -48,17 +48,25 @@ namespace DecoRenderer
         }
 
         /// <summary>장식이 "시제품이 맡을 수 있는" 조건을 만족하는지. 마스크·마스크 대상·특수 블렌드·반복 타일·필터·바닥 붙음·행성 따라감은 뺀다.</summary>
-        static bool IsEligible(scrVisualDecoration d)
+        static bool IsEligible(scrVisualDecoration d) => Ineligible(d) == null;
+
+        /// <summary>맡을 수 없는 이유. 맡을 수 있으면 null.</summary>
+        static string Ineligible(scrVisualDecoration d)
         {
-            if (d.isMask()) return false;
-            if (d.spriteRenderer == null || d.spriteRenderer.maskInteraction != SpriteMaskInteraction.None) return false;
-            if (blendRef != null) { var b = blendRef(d); if (b != null && b.enabled) return false; }
-            if (d.repeatX != 1f || d.repeatY != 1f) return false;
-            if (d.stickToFloor || d.followPlanet != null) return false;
+            if (d.isMask()) return "마스크";
+            if (d.spriteRenderer == null) return "렌더러없음";
+            if (d.spriteRenderer.maskInteraction != SpriteMaskInteraction.None) return "마스크대상";
+            if (blendRef != null) { var b = blendRef(d); if (b != null && b.enabled) return "특수블렌드"; }
+            if (d.repeatX != 1f || d.repeatY != 1f) return "반복타일";
+            if (d.stickToFloor) return "바닥붙음";
+            if (d.followPlanet != null) return "행성따라감";
             var cfp = d.cfpCache;
-            if (cfp != null) foreach (var m in cfp) if (m != null) return false;
-            return true;
+            if (cfp != null) foreach (var m in cfp) if (m != null) return "필터";
+            return null;
         }
+
+        /// <summary>마지막 판에서 안 끈 장식의 이유별 개수(로그용).</summary>
+        public static string LastBreakdown = "";
 
         public static void Begin(UpperMode mode, out int ownedCount, out int visualCount, out int totalCount)
         {
@@ -75,20 +83,29 @@ namespace DecoRenderer
                 foreach (var kv in manager.hitboxCollidersToDecorations) if (kv.Value != null) detected.Add(kv.Value);
 
             keep.Clear();
+            var reasons = new Dictionary<string, int>();
+            void Count(string r) { reasons.TryGetValue(r, out int n); reasons[r] = n + 1; }
             foreach (var d in all)
             {
-                if (d is scrVisualDecoration v && v != null)
+                if (d == null) { keep.Add(d); continue; }
+                if (d is scrVisualDecoration v)
                 {
                     visualCount++;
-                    if (mode != UpperMode.Off && !v.useHitbox && !detected.Contains(v)
-                        && (mode == UpperMode.AllImages || IsEligible(v)))
+                    string why = v.useHitbox ? "히트박스" : detected.Contains(v) ? "히트박스가감지" : mode == UpperMode.AllImages ? null : Ineligible(v);
+                    if (why == null && mode != UpperMode.Off)
                     {
                         owned.Add(v);
                         continue;
                     }
+                    Count("이미지:" + (why ?? "대상(끔 판)"));
                 }
+                else Count("이미지아님:" + d.GetType().Name);
                 keep.Add(d);
             }
+            var parts = new List<string>();
+            foreach (var kv in reasons) parts.Add(kv.Key + " " + kv.Value);
+            parts.Sort(string.CompareOrdinal);
+            LastBreakdown = string.Join(", ", parts);
             ownedCount = owned.Count;
             if (owned.Count == 0) { keep.Clear(); return; }
 

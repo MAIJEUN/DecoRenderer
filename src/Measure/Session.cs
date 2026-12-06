@@ -28,30 +28,55 @@ namespace DecoRenderer
         public static readonly List<string> Recent = new List<string>();
         public static string LastLevel = "";
         public static UpperMode NextMode => PickMode(peekOnly: true);
+        public static int AbbaStep => abbaIndex % 4;
+
+        /// <summary>상태 기계 값. 아직 준비 전이면 null.</summary>
+        public static States? StateOf(scrController c)
+        {
+            if (c == null) return null;
+            try
+            {
+                var o = c.stateMachine != null ? c.stateMachine.GetState() : null;
+                return o is States st ? st : (States?)null;
+            }
+            catch { return null; }
+        }
 
         static bool IsPlaying(scrController c)
         {
-            return c != null && c.gameworld && !ADOBase.isEditingLevel && !c.paused
-                && c.currentState == States.PlayerControl;
+            // currentState 필드는 커스텀 맵(편집기 포함)에서 갱신되지 않아 None으로 남는다. 상태 기계 값(state)을 직접 본다.
+            // gameworld도 커스텀 맵에서 믿을 수 없어 쓰지 않는다. 장식 매니저가 있는 판이면 된다.
+            return c != null && scrDecorationManager.instance != null && !c.paused
+                && StateOf(c) == States.PlayerControl && !ADOBase.isEditingLevel;
         }
 
         static bool IsOver(scrController c)
         {
             if (c == null) return true;
-            var s = c.currentState;
+            var s = StateOf(c);
+            if (s == null) return true;
             return s == States.Won || s == States.Fail || s == States.Fail2 || s == States.Start || s == States.Countdown
                 || ADOBase.isEditingLevel;
         }
 
+        static States? lastState;
+
         public static void Tick()
         {
             var c = scrController.instance;
+            // 진단: 판 상태가 바뀔 때만 한 줄 남긴다.
+            States? st = StateOf(c);
+            if (st != lastState)
+            {
+                lastState = st;
+                Log.Info($"상태: {(st.HasValue ? st.Value.ToString() : "없음")} 장식매니저={(scrDecorationManager.instance != null)} 편집중={(c != null && ADOBase.isEditingLevel)}");
+            }
             if (!active)
             {
                 if (IsPlaying(c)) Begin(c);
                 return;
             }
-            if (IsOver(c)) { End(c == null ? "left" : c.currentState.ToString()); return; }
+            if (IsOver(c)) { End(c == null ? "left" : (StateOf(c)?.ToString() ?? "?")); return; }
             if (!IsPlaying(c)) return;   // 일시정지 등: 기록만 멈춘다
             if (count == frameMs.Length)
             {
@@ -105,6 +130,7 @@ namespace DecoRenderer
             active = true;
             UpperBound.Begin(mode, out ownedCount, out totalVisual, out totalDecos);
             Log.Info($"판 시작: {level} 방식={mode} 끈 장식={ownedCount}/{totalVisual}(이미지)/{totalDecos}(전체)");
+            Log.Info("안 끈 장식: " + UpperBound.LastBreakdown);
         }
 
         public static void Abort()

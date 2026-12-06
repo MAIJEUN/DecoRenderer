@@ -69,6 +69,8 @@ namespace DecoRenderer
     [DefaultExecutionOrder(32000)]
     internal sealed class Runner : MonoBehaviour
     {
+        void Start() => Log.Info("러너 시작");
+
         void Update()
         {
             try { Session.Tick(); }

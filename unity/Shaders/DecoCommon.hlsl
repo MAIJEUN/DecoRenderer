@@ -11,7 +11,7 @@ struct DecoInst
     float  z;       // 월드 z
     uint   flags;   // bit0 보임, bit1 점 샘플링, bit8..23 아틀라스 쪽 번호
     float4 color;   // 최종 색 (알파 = color.a * opacity)
-    float4 uvRect;  // 아틀라스 UV: xy 시작, zw 크기
+    float4 uvRect;  // UV 사각형: xy 시작, zw 크기 (쪽 배열이면 쪽 안 좌표)
 };
 
 #define DECO_VISIBLE 1u

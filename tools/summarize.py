@@ -27,7 +27,7 @@ def main():
     minsec = float(sys.argv[3]) if len(sys.argv) > 3 else 30.0
     groups = defaultdict(list)   # 맵 → [(파일명, 방식, 프레임)]
     for f in sorted(glob.glob(os.path.join(d, "*.csv"))):
-        m = re.match(r"(\d{8}-\d{6})_(.*)_(Off|Tiles|(?:Eligible|AllImages)(?:\+Tiles)?)\.csv$", os.path.basename(f))
+        m = re.match(r"(\d{8}-\d{6})_(.*)_(Off|Tiles|Mirror|(?:Eligible|AllImages)(?:\+Tiles)?)\.csv$", os.path.basename(f))
         if not m:
             continue
         fr = load(f)

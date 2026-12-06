@@ -34,6 +34,10 @@ namespace DecoRenderer
         public float WarmupSeconds = 1f;
         /// <summary>판이 시작될 때 렌더러 계획(1b)을 만들어 plan-log에 남긴다.</summary>
         public bool PlanLog = true;
+        /// <summary>1c 미러 그리기: 원래 장식은 화면에만 끄고, 매 프레임 그 상태를 읽어 GPU로 그린다(검증용).</summary>
+        public bool Mirror = false;
+        /// <summary>쪽 배열 메모리 상한(MB).</summary>
+        public int AtlasMaxMB = 1024;
 
         string path;
 
@@ -56,6 +60,8 @@ namespace DecoRenderer
                 if (kv.TryGetValue("Abba", out v)) bool.TryParse(v, out s.Abba);
                 if (kv.TryGetValue("Tiles", out v)) bool.TryParse(v, out s.Tiles);
                 if (kv.TryGetValue("PlanLog", out v)) bool.TryParse(v, out s.PlanLog);
+                if (kv.TryGetValue("Mirror", out v)) bool.TryParse(v, out s.Mirror);
+                if (kv.TryGetValue("AtlasMaxMB", out v)) int.TryParse(v, out s.AtlasMaxMB);
                 if (kv.TryGetValue("Mode", out v) && Enum.TryParse(v, true, out UpperMode m)) s.Mode = m;
                 if (kv.TryGetValue("WarmupSeconds", out v)) float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out s.WarmupSeconds);
             }
@@ -75,6 +81,8 @@ namespace DecoRenderer
                     "Abba=" + Abba,
                     "Tiles=" + Tiles,
                     "PlanLog=" + PlanLog,
+                    "Mirror=" + Mirror,
+                    "AtlasMaxMB=" + AtlasMaxMB,
                     "WarmupSeconds=" + WarmupSeconds.ToString(CultureInfo.InvariantCulture),
                 });
             }

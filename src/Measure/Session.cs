@@ -74,6 +74,11 @@ namespace DecoRenderer
             {
                 lastState = st;
                 Log.Info($"상태: {(st.HasValue ? st.Value.ToString() : "없음")} 장식매니저={(scrDecorationManager.instance != null)} 편집중={(c != null && ADOBase.isEditingLevel)}");
+                // 판 준비 상태에 들어설 때 계획이 지금 맵의 것이 아니면 곡 시작 전에 다시 만든다.
+                if (!active && (st == States.Start || st == States.Countdown || st == States.Checkpoint) && (Mod.Settings.PlanLog || Mod.Settings.Mirror)
+                    && !ADOBase.isEditingLevel && scrDecorationManager.instance != null && scrDecorationManager.instance.allDecorations != null
+                    && scrDecorationManager.instance.allDecorations.Count > 0 && (RenderPlan.Current == null || !RenderPlan.Current.Valid))
+                    RenderPlan.Run(LevelName());
             }
             if (!active)
             {
@@ -141,10 +146,14 @@ namespace DecoRenderer
             mode = on ? Mod.Settings.Mode : UpperMode.Off;
             tilesOff = on && Mod.Settings.Tiles;
             label = Label(mode, tilesOff);
+            bool mirror = Mod.Settings.Mirror;
+            if (mirror) { mode = UpperMode.Off; tilesOff = false; label = "Mirror"; }   // 미러 그리기는 상한 측정과 같이 쓰지 않는다
             startedAt = DateTime.Now;
             count = 0;
             active = true;
-            if (Mod.Settings.PlanLog) RenderPlan.Run(level);   // 장식을 끄기 전, 원래 상태에서 계획한다
+            // 계획은 맵을 불러올 때 만든다. 모드를 중간에 켰거나 맵이 바뀌었으면 여기서 만든다.
+            if ((Mod.Settings.PlanLog || mirror) && (RenderPlan.Current == null || !RenderPlan.Current.Valid)) RenderPlan.Run(level);
+            if (mirror) MirrorRenderer.Start(RenderPlan.Current);
             UpperBound.Begin(mode, tilesOff, out ownedCount, out totalVisual, out totalDecos);
             tilesHidden = 0; floorCount = 0;
             if (tilesOff) tilesHidden = TileHide.Begin(out floorCount);
@@ -159,6 +168,7 @@ namespace DecoRenderer
             active = false;
             UpperBound.End();
             TileHide.End();
+            MirrorRenderer.Stop();
         }
 
         static void End(string reason)
@@ -166,6 +176,7 @@ namespace DecoRenderer
             active = false;
             UpperBound.End();
             TileHide.End();
+            MirrorRenderer.Stop();
             if (!Mod.Settings.LogFps) { abbaIndex++; return; }
             try { Write(reason); }
             catch (Exception e) { Log.Error("기록 쓰기", e); }

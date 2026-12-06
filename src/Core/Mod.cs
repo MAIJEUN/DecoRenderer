@@ -28,6 +28,7 @@ namespace DecoRenderer
             try
             {
                 UpperBound.Patch(harmony);
+                RenderPlan.Patch(harmony);
             }
             catch (Exception e)
             {
@@ -49,6 +50,7 @@ namespace DecoRenderer
             UpperBound.End();
             TileHide.End();
             RenderTest.SetEnabled(false);
+            RenderPlan.Clear();
             if (runnerObj != null) UnityEngine.Object.Destroy(runnerObj);
             runnerObj = null;
             Unpatch();

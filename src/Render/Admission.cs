@@ -27,6 +27,7 @@ namespace DecoRenderer
             if (d.isMask()) return "마스크";
             if (d.spriteRenderer == null) return "렌더러없음";
             if (d.spriteRenderer.maskInteraction != SpriteMaskInteraction.None) return "마스크대상";
+            if (d.spriteRenderer.drawMode != SpriteDrawMode.Simple) return "그리기모드";
             if (blendRef != null) { var b = blendRef(d); if (b != null && b.enabled) return "특수블렌드"; }
             if (d.repeatX != 1f || d.repeatY != 1f) return "반복타일";
             if (d.stickToFloor) return "바닥붙음";

@@ -39,12 +39,16 @@ namespace DecoRenderer
             if (ShaderBundle.Error != null) GUILayout.Label("<color=#ff7777>셰이더 번들: " + ShaderBundle.Error + "</color>");
             var s = Mod.Settings;
             GUILayout.BeginHorizontal();
-            s.PlanLog = GUILayout.Toggle(s.PlanLog, " 1b 계획 기록: 판이 시작될 때 맡을 장식·구간을 분석해 plan-log에 남기기 (그리지는 않음)");
+            s.PlanLog = GUILayout.Toggle(s.PlanLog, " 계획 기록: 맵을 불러올 때 맡을 장식·구간을 분석해 plan-log에 남기기");
             var mgr = scrDecorationManager.instance;
             if (mgr != null && mgr.allDecorations != null && mgr.allDecorations.Count > 0 && GUILayout.Button("지금 분석", GUILayout.Width(100)))
                 RenderPlan.Run(Session.LevelName());
             GUILayout.EndHorizontal();
             foreach (var line in RenderPlan.LastSummary) GUILayout.Label("  " + line);
+            bool mirror = GUILayout.Toggle(s.Mirror, " 1c 미러 그리기 (검증용): 맡은 장식을 GPU 경로로 그림. 게임 로직은 그대로라 FPS는 안 오름. 판 중 Ctrl+F9로 원래 그림과 바꿔 보기");
+            if (mirror != s.Mirror) { s.Mirror = mirror; if (!mirror) MirrorRenderer.Stop(); }
+            if (s.Mirror) GUILayout.Label("  <color=#ffcc66>미러 그리기 중에는 상한 측정(장식 끄기)을 하지 않습니다. 맵을 다시 불러와야 쪽 배열이 미리 만들어집니다.</color>");
+            if (MirrorRenderer.Status.Length > 0) GUILayout.Label("  " + MirrorRenderer.Status);
         }
 
         public static void Draw()

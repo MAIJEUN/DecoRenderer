@@ -10,14 +10,88 @@ namespace DecoRenderer
     /// <summary>
     /// 1b: 맵을 열 때 할 계획(입장 심사 → 정적 표 → 정렬 계획)을 만들고 결과를 기록한다. 아직 그리지 않는다.
     /// </summary>
+    /// <summary>맵 하나의 계획. 맵을 열 때 만들고 판이 바뀌어도(재시작) 그대로 쓴다.</summary>
+    internal sealed class Plan : IDisposable
+    {
+        public scrDecorationManager Manager;
+        public string Level;
+        public List<scrVisualDecoration> Owned;
+        public SortPlan Sort;
+        public int FinalOwned;
+        public Atlas Atlas;
+        public HashSet<string> ImageTargets = new HashSet<string>();
+        public List<scrDecoration> AllRef;
+        public int AllCount;
+        /// <summary>지금 맵의 계획인지. 맵을 바꿔도 장식 매니저 객체는 남을 수 있어 장식 목록·맵 이름·장식 생존까지 본다.</summary>
+        public bool Valid
+        {
+            get
+            {
+                var m = scrDecorationManager.instance;
+                if (Manager == null || m != Manager || m.allDecorations != AllRef || AllRef == null || AllRef.Count != AllCount) return false;
+                if (Level != Session.LevelName()) return false;
+                for (int i = 0; i < Owned.Count && i < 8; i++) if (Owned[i] == null) return false;
+                return true;
+            }
+        }
+
+        /// <summary>맡은 장식이 지금 쓰는 텍스처와 곡 중 바뀌어 들어올 이미지로 쪽 배열을 만든다.</summary>
+        public void EnsureAtlas()
+        {
+            if (Atlas != null) return;
+            var texs = new List<Texture2D>();
+            foreach (int i in Sort.DrawOrder) { var sp = Owned[i].spriteRenderer.sprite; if (sp != null) texs.Add(sp.texture); }
+            var holder = Manager != null ? Manager.imageHolder : null;
+            if (holder != null && holder.customSprites != null)
+                foreach (var name in ImageTargets)
+                    if (holder.customSprites.TryGetValue(name, out var cs) && cs != null && cs.texture != null) texs.Add(cs.texture);
+            Atlas = Atlas.Build(texs, (long)Mod.Settings.AtlasMaxMB * 1048576);
+            Log.Info($"쪽 배열: {Atlas.Pages}쪽 {Atlas.Bytes / 1048576}MB, 넣음 {Atlas.Packed}, 원본 그대로 {Atlas.Skipped}");
+        }
+
+        public void Dispose()
+        {
+            Atlas?.Dispose();
+            Atlas = null;
+        }
+    }
+
     internal static class RenderPlan
     {
         public const int MapThreshold = 2000;
 
         public static readonly List<string> LastSummary = new List<string>();
+        public static Plan Current;
+
+        public static void Patch(HarmonyLib.Harmony h)
+        {
+            h.Patch(HarmonyLib.AccessTools.Method(typeof(scrDecorationManager), nameof(scrDecorationManager.FinishUpdateDecorations)),
+                postfix: new HarmonyLib.HarmonyMethod(typeof(RenderPlan), nameof(LoadedPostfix)));
+        }
+
+        // 맵을 다 불러온 직후(장식·이벤트가 다 만들어진 뒤). 편집기에서는 하지 않는다.
+        static void LoadedPostfix()
+        {
+            try
+            {
+                if (ADOBase.isLevelEditor || scnGame.instance == null) return;
+                if (!Mod.Settings.PlanLog && !Mod.Settings.Mirror) return;
+                Log.Info("맵 불러옴: 계획을 만든다");
+                Run(Session.LevelName());
+            }
+            catch (Exception e) { Log.Error("맵 불러온 뒤 계획", e); }
+        }
+
+        public static void Clear()
+        {
+            MirrorRenderer.Stop();
+            Current?.Dispose();
+            Current = null;
+        }
 
         public static void Run(string level)
         {
+            Clear();
             var lines = new List<string>();
             try { Build(level, lines); }
             catch (Exception e)
@@ -81,6 +155,8 @@ namespace DecoRenderer
             long tSort = sw.ElapsedMilliseconds;
 
             int finalOwned = owned.Count - sort.Demoted.Count;
+            var plan = new Plan { Manager = mgr, Level = level, Owned = owned, Sort = sort, FinalOwned = finalOwned, AllRef = mgr.allDecorations, AllCount = mgr.allDecorations.Count };
+            Current = plan;
             var finalSet = new HashSet<scrDecoration>();
             for (int i = 0; i < owned.Count; i++) if (!sort.Demoted.Contains(i)) finalSet.Add(owned[i]);
 
@@ -166,6 +242,16 @@ namespace DecoRenderer
 
             long tTotal = sw.ElapsedMilliseconds;
 
+            plan.ImageTargets = imgTargets;
+            string atlasLine = "쪽 배열: 안 만듦 (미러 그리기 꺼짐)";
+            if (Mod.Settings.Mirror && finalOwned > 0)
+            {
+                long t0 = sw.ElapsedMilliseconds;
+                plan.EnsureAtlas();
+                var at = plan.Atlas;
+                atlasLine = $"쪽 배열: {at.Arrays.Count}개 배열 {at.Pages}쪽 ({at.PageSize}px, {at.Bytes / 1048576}MB), 넣음 {at.Packed}, 원본 그대로 {at.Skipped} {at.Note} ({sw.ElapsedMilliseconds - t0}ms)";
+            }
+
             // ---- 정리 ----
             string verdict = adm.ForeignPatches.Count > 0 ? "원래 경로 (다른 모드가 장식 메서드를 패치함)"
                 : finalOwned < MapThreshold ? $"원래 경로 (맡을 장식 {finalOwned} < {MapThreshold})"
@@ -196,6 +282,7 @@ namespace DecoRenderer
             o.Add("제외 이유: " + Join(reasons));
             if (adm.ForeignPatches.Count > 0) o.Add("다른 모드 패치: " + string.Join(", ", adm.ForeignPatches));
             o.Add($"카메라 {sort.Cameras}대, 정렬 대상 렌더러 {sort.Renderers}개, 내림 반복 {sort.DemoteIterations}회");
+            o.Add(atlasLine);
             o.Add($"걸린 시간: 심사 {tAdm}ms (이벤트·필터 수집 {tAdm0}ms 포함), 정렬 {tSort - tAdm}ms, 전체 {tTotal}ms");
 
             // 정렬층별 맡은 수(상위)와 내린 장식의 동점 상대 예시

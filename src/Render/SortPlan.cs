@@ -26,6 +26,7 @@ namespace DecoRenderer
         {
             public int start, count;   // DrawOrder 안의 범위
             public int camMask, unityLayer, sortLayerId, order;
+            public float z;
             public bool reliesOnShaderOrder;
         }
 
@@ -154,6 +155,7 @@ namespace DecoRenderer
                     {
                         start = DrawOrder.Count, count = e - s + 1,
                         camMask = p.camMask, unityLayer = p.unityLayer, sortLayerId = p.r.sortingLayerID, order = p.order,
+                        z = p.r.transform.position.z,
                         reliesOnShaderOrder = relies,
                     });
                     for (int k = s; k <= e; k++) DrawOrder.Add(Entries[k].owned);

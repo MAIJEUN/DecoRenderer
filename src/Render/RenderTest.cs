@@ -39,6 +39,8 @@ namespace DecoRenderer
             mat.SetBuffer("_DecoInst", buf);
             mat.SetTexture("_DecoAtlas", atlas);
             mat.SetInt("_DecoStart", 0);
+            mat.SetInt("_DecoCount", Count);
+            mat.SetVector("_DecoTexel", new Vector4(1f / 8, 1f / 8, 8, 8));
             kernel = ShaderBundle.Eval.FindKernel("TestGrid");
 
             quadObj = new GameObject("DecoRenderer.TestSegment");
@@ -55,7 +57,58 @@ namespace DecoRenderer
             r.reflectionProbeUsage = UnityEngine.Rendering.ReflectionProbeUsage.Off;
             r.motionVectorGenerationMode = MotionVectorGenerationMode.ForceNoMotion;
             r.allowOcclusionWhenDynamic = false;
+            MakeOrderTest();
             Log.Info("1a 시험 시작");
+        }
+
+        // 재질 ID 순서 시험: 같은 셰이더·같은 정렬 키의 렌더러 둘. 재질 ID가 작은 쪽은 빨강, 큰 쪽은 파랑.
+        // "같은 키 안에서 재질 ID 오름차순으로 그린다"가 맞으면 파랑이 위에 보인다.
+        ComputeBuffer orderBuf;
+        readonly Material[] orderMats = new Material[2];
+        GameObject[] orderObjs = new GameObject[2];
+
+        void MakeOrderTest()
+        {
+            orderBuf = new ComputeBuffer(2, DecoInst.Stride, ComputeBufferType.Structured);
+            for (int i = 0; i < 2; i++)
+            {
+                orderMats[i] = new Material(ShaderBundle.Draw) { name = "DecoRenderer.OrderTest" + i };
+                orderMats[i].SetBuffer("_DecoInst", orderBuf);
+                orderMats[i].SetTexture("_DecoAtlas", atlas);
+                orderMats[i].SetInt("_DecoCount", 1);
+                orderMats[i].SetVector("_DecoTexel", new Vector4(1f / 8, 1f / 8, 8, 8));
+                var go = new GameObject("DecoRenderer.OrderTest" + i);
+                go.transform.SetParent(transform, false);
+                go.layer = 7;
+                go.AddComponent<MeshFilter>().sharedMesh = mesh;
+                var r = go.AddComponent<MeshRenderer>();
+                r.sharedMaterial = orderMats[i];
+                r.sortingLayerName = "Default";
+                r.sortingOrder = 32001;
+                orderObjs[i] = go;
+            }
+            int small = orderMats[0].GetInstanceID() < orderMats[1].GetInstanceID() ? 0 : 1;
+            orderMats[small].SetInt("_DecoStart", 0);       // 빨강
+            orderMats[1 - small].SetInt("_DecoStart", 1);   // 파랑
+            Log.Info($"재질 순서 시험: 빨강 재질 ID {orderMats[small].GetInstanceID()}, 파랑 재질 ID {orderMats[1 - small].GetInstanceID()} (파랑이 위면 오름차순)");
+        }
+
+        void UpdateOrderTest(Vector3 p, float size)
+        {
+            var arr = new DecoInst[2];
+            for (int i = 0; i < 2; i++)
+            {
+                float off = i == 0 ? -size * 3f : -size * 1.5f;
+                arr[i] = new DecoInst
+                {
+                    origin = new Vector2(p.x + off, p.y - size * 6f),
+                    axisX = new Vector2(size * 4f, 0), axisY = new Vector2(0, size * 4f),
+                    z = 0, flags = DecoInst.Visible,
+                    color = i == 0 ? new Vector4(1, 0.2f, 0.2f, 1) : new Vector4(0.2f, 0.4f, 1, 1),
+                    uvRect = new Vector4(0, 0, 1, 1),
+                };
+            }
+            orderBuf.SetData(arr);
         }
 
         static Texture2DArray MakeTestAtlas()
@@ -90,11 +143,14 @@ namespace DecoRenderer
             cs.SetInt("_DecoCount", Count);
             cs.SetVector("_TestParams", new Vector4(p.x, p.y, Time.time, size));
             cs.Dispatch(kernel, (Count + 63) / 64, 1, 1);
+            UpdateOrderTest(p, size);
         }
 
         void OnDestroy()
         {
             buf?.Release();
+            orderBuf?.Release();
+            foreach (var m in orderMats) if (m != null) Destroy(m);
             if (mat != null) Destroy(mat);
             if (mesh != null) Destroy(mesh);
             if (atlas != null) Destroy(atlas);

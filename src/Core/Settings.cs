@@ -45,6 +45,25 @@ namespace DecoRenderer
 
         string path;
 
+        /// <summary>설정 하나를 이름으로 바꾸고 저장한다(설정 창 없이 바꿀 때: MCP invoke 등). 바꾼 뒤 값을 돌려준다.</summary>
+        public static string Set(string name, string value)
+        {
+            var s = Mod.Settings;
+            if (s == null) return "설정 없음";
+            var f = typeof(Settings).GetField(name, System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.IgnoreCase);
+            if (f == null) return "없는 설정: " + name;
+            object v;
+            if (f.FieldType == typeof(bool)) v = bool.Parse(value);
+            else if (f.FieldType == typeof(int)) v = int.Parse(value, CultureInfo.InvariantCulture);
+            else if (f.FieldType == typeof(float)) v = float.Parse(value, NumberStyles.Float, CultureInfo.InvariantCulture);
+            else if (f.FieldType.IsEnum) v = Enum.Parse(f.FieldType, value, true);
+            else return "바꿀 수 없는 형식: " + f.FieldType.Name;
+            f.SetValue(s, v);
+            s.Save();
+            Log.Info($"설정 바꿈: {f.Name}={v}");
+            return f.Name + "=" + v;
+        }
+
         public static Settings Load(string dir)
         {
             var s = new Settings { path = Path.Combine(dir, "settings.txt") };

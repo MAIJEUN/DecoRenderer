@@ -47,7 +47,7 @@ namespace DecoRenderer
             foreach (var line in RenderPlan.LastSummary) GUILayout.Label("  " + line);
             bool mirror = GUILayout.Toggle(s.Mirror, " 미러 그리기 (1g): 맡은 장식을 GPU 경로로 그리고, 이동 이벤트도 GPU 구간으로 실행");
             if (mirror != s.Mirror) { s.Mirror = mirror; if (!mirror) MirrorRenderer.Stop(); }
-            if (s.Mirror) s.Verify = GUILayout.Toggle(s.Verify, " 상태 비교: 원래 이동 이벤트·장식 계산도 같이 돌려 GPU 구간 결과와 비교 (느려짐, 판 시작 전에 켜야 함, 이때만 Ctrl+F9로 원래 그림 보기)");
+            if (s.Mirror) s.Verify = GUILayout.Toggle(s.Verify, " 상태 비교: 원래 이동 이벤트·장식 계산도 같이 돌려 GPU 구간 결과와 비교 (느려짐, 판 시작 전에 켜야 함, 이때만 Ctrl+F9로 원래 그림 보기, Ctrl+F11로 같은 프레임 화면 비교)");
             if (s.Mirror)
             {
                 GUILayout.BeginHorizontal();
@@ -59,6 +59,7 @@ namespace DecoRenderer
             if (s.Mirror) GUILayout.Label("  <color=#ffcc66>미러 그리기 중에는 상한 측정(장식 끄기)을 하지 않습니다. 맵을 다시 불러와야 쪽 배열이 미리 만들어집니다.</color>");
             if (MirrorRenderer.Status.Length > 0) GUILayout.Label("  " + MirrorRenderer.Status);
             if (MirrorRenderer.VerifyStatus.Length > 0) GUILayout.Label("  " + MirrorRenderer.VerifyStatus);
+            if (MirrorRenderer.FrameDiffStatus.Length > 0) GUILayout.Label("  " + MirrorRenderer.FrameDiffStatus);
         }
 
         public static void Draw()

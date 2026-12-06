@@ -17,7 +17,7 @@ namespace DecoRenderer
     ///     상태 비교를 켜고 시작하면 원래 실행도 그대로 두고(이동 이벤트·장식 갱신), 원래가 만든 C# 상태와 GPU 결과를 비교한다.
     /// 1g: 맵 단위 자동 판정(맡을 장식이 적거나 다른 모드가 장식을 패치하면 원래 경로), 곡 중에 멈추면 진행 중인 구간을 원래 트윈으로 넘겨 이어 가기,
     ///     매 프레임 경로 할당 0(이 게임의 Mono(Boehm GC)는 GC.GetAllocatedBytesForCurrentThread가 늘 0이라 잴 수 없어, 코드에서 new·LINQ·람다·문자열을 뺐다).
-    /// 상태 비교 모드에서는 Ctrl+F9로 원래/우리 그림을 바꿔 볼 수 있다.
+    /// 상태 비교 모드에서는 Ctrl+F9로 원래/우리 그림을 바꿔 볼 수 있고, Ctrl+F11로 같은 프레임 화면 비교를 한다(MirrorFrameDiff.cs).
     /// </summary>
     [DefaultExecutionOrder(32000)]
     internal sealed partial class MirrorRenderer : MonoBehaviour
@@ -87,7 +87,8 @@ namespace DecoRenderer
         readonly List<SpriteRenderer> hidden = new List<SpriteRenderer>();
         bool linear;
         int assigns, frames, validCheck, depthMoved, patchedTracks, patchedStatics, fullUploads;
-        double msSum, msAvg;
+        double msSum, msAvg, evAvg, finAvg, msMax, msMaxShown;
+        long evTicks, finTicks;   // 이동 이벤트 처리·탐침 끝 처리에 쓴 시간(Tick 밖에서 일어남)
         bool failed;   // DOTween 콜백 안에서 난 오류: 다음 LateUpdate에서 원래 경로로 돌린다
 
         static readonly int idStatic = Shader.PropertyToID("_Static"), idTrack = Shader.PropertyToID("_Track"), idProbe = Shader.PropertyToID("_Probe"),
@@ -271,10 +272,12 @@ namespace DecoRenderer
             Log.Info($"미러 그리기 시작(1g): 장식 {n}, 구간 {p.Sort.Segments.Count}, 조각 {pieces.Count}, 이어받은 원래 트윈 {realTweens.Count}, 모드 {(verifyMode ? "상태 비교(원래 실행도 함)" : "단독")}, 색 공간 {QualitySettings.activeColorSpace}, 준비 {initSw.Elapsed.TotalMilliseconds:0}ms");
         }
 
-        void ApplyShow()
+        void ApplyShow() => SetShow(ShowOurs);
+
+        void SetShow(bool ours)
         {
-            foreach (var sr in hidden) if (sr != null) sr.forceRenderingOff = ShowOurs;
-            foreach (var po in pool) if (po.mr != null) po.mr.enabled = ShowOurs && po.go.activeSelf;
+            foreach (var sr in hidden) if (sr != null) sr.forceRenderingOff = ours;
+            foreach (var po in pool) if (po.mr != null) po.mr.enabled = ours && po.go.activeSelf;
         }
 
         void LateUpdate()
@@ -290,7 +293,9 @@ namespace DecoRenderer
 
         void Tick()
         {
-            if (Input.GetKeyDown(KeyCode.F9) && (Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl))) Toggle();
+            bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+            if (ctrl && Input.GetKeyDown(KeyCode.F9)) Toggle();
+            if (ctrl && Input.GetKeyDown(KeyCode.F11)) Log.Info("[화면 비교] " + RequestFrameDiff(1, 0f));
             if (failed) { Stop("탐침 처리 오류"); return; }
             if (plan == null || (++validCheck % 30 == 0 && !plan.Valid)) { Stop("장식 목록이 바뀜"); return; }
             sw.Restart();
@@ -321,12 +326,19 @@ namespace DecoRenderer
             cs.SetMatrix(idInvVP, CameraCapture.InvVP);
             cs.Dispatch(kEval, (n + 63) / 64, 1, 1);
             sw.Stop();
-            msSum += sw.Elapsed.TotalMilliseconds;
+            double ms = sw.Elapsed.TotalMilliseconds;
+            msSum += ms;
+            if (ms > msMax) msMax = ms;
             if (verifyMode && Mod.Settings.Verify && ++verifyFrames >= 60 && !readbackPending) { verifyFrames = 0; Verify(); }
-            if (++frames >= 120) { msAvg = msSum / frames; frames = 0; msSum = 0; }
+            if (++frames >= 120)
+            {
+                double toMs = 1000.0 / Stopwatch.Frequency / frames;
+                msAvg = msSum / frames; evAvg = evTicks * toMs; finAvg = finTicks * toMs; msMaxShown = msMax;
+                frames = 0; msSum = 0; msMax = 0; evTicks = 0; finTicks = 0;
+            }
         }
 
-        string StatusText() => $"미러(1g): 장식 {n}, 조각 {pieces.Count}, 재배정 {assigns}회, 프레임당 {msAvg:0.00}ms, "
+        string StatusText() => $"미러(1g): 장식 {n}, 조각 {pieces.Count}, 재배정 {assigns}회, 프레임당 {msAvg:0.00}ms(최대 {msMaxShown:0.00}, 이벤트 {evAvg:0.00}, 탐침 끝 {finAvg:0.00}), "
                     + $"이벤트 {events}회(대상 {eventTargets}), 탐침 {LiveSlots()}개, 원래 트윈 따라감 {realTweens.Count}/끝냄 {realKilled}, 구간 칸 고침 {patchedTracks}/전체 올림 {fullUploads}, 고정값 고침 {patchedStatics}, 깊이 바뀜 {depthMoved}, "
                     + $"모드 {(verifyMode ? "상태 비교" : "단독")}, 보기 {(ShowOurs ? "우리 그림" : "원래 그림")}";
 

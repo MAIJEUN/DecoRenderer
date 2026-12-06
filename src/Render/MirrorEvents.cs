@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.Linq;
 using DG.Tweening;
 using DG.Tweening.Core.Easing;
@@ -82,6 +83,7 @@ namespace DecoRenderer
         {
             var m = inst;
             if (m == null) return true;
+            long t0 = Stopwatch.GetTimestamp();
             try { return m.RunMove(__instance); }
             catch (Exception e)
             {
@@ -90,6 +92,7 @@ namespace DecoRenderer
                 Stop("이동 이벤트 처리 오류");
                 return true;
             }
+            finally { m.evTicks += Stopwatch.GetTimestamp() - t0; }
         }
 
         static Exception StartEffectFinalizer(Exception __exception)
@@ -320,6 +323,7 @@ namespace DecoRenderer
         {
             if (s.finished) return;
             s.finished = true;
+            long t0 = Stopwatch.GetTimestamp();
             try
             {
                 float tf = probeT[s.index];
@@ -340,6 +344,7 @@ namespace DecoRenderer
                 if (!failed) Log.Error("탐침 끝 처리 실패", e);
                 failed = true;
             }
+            finally { finTicks += Stopwatch.GetTimestamp() - t0; }
         }
 
         // ---- 곡 중에 멈출 때: 진행 중인 구간을 원래 트윈으로 넘기기 ----

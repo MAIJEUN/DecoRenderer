@@ -162,12 +162,45 @@ namespace DecoRenderer
                 if (v.meshRendererObj != null)
                     foreach (var r in v.meshRendererObj.GetComponentsInChildren<Renderer>(true)) skip.Add(r);
             }
+            // 판 중에 색을 그리지 않는 렌더러는 정렬 순서에 끼지 않는다(동점·구간 끊김의 대부분이 이것이었다).
+            //  - 선택 테두리·히트박스 테두리: 에디터 표시용, 판 중에는 꺼져 있다.
+            //  - 옛 방식(disableV15Features)의 장식 메시 렌더러: UpdateShader(disable)가 늘 끈다.
+            //  - SpriteMask: 스텐실만 쓴다. 맡은 장식 중 마스크 대상의 스텐실 시점은 SortPlan이 따로 맞춘다.
+            bool oldMode = ADOBase.controller != null && ADOBase.controller.disableV15Features;
+            int neverDraw = 0;
+            var maskBounds = new List<long>();   // 사용자 범위 마스크의 뒤·앞 정렬 위치: 이 위치에서 스텐실이 바뀐다
+            foreach (var d in mgr.allDecorations)
+            {
+                if (d == null) continue;
+                foreach (var go in new[] { d.selectionBordersObject, d.hitboxBordersObject })
+                    if (go != null) foreach (var r in go.GetComponentsInChildren<Renderer>(true)) if (skip.Add(r)) neverDraw++;
+                if (d is scrVisualDecoration vd)
+                {
+                    if (vd.spriteMask != null && skip.Add(vd.spriteMask)) neverDraw++;
+                    // 옛 방식의 마스크 장식은 spriteRenderer를 켜지 않는다(SetVisible·SetMaskingType 모두 !isMask). 곡 중 마스크 설정이 바뀌는 것은 남긴다.
+                    if (oldMode && vd.isMask() && !adm.MaskMayChange(vd) && vd.spriteRenderer != null && skip.Add(vd.spriteRenderer)) neverDraw++;
+                    if (oldMode && vd.isMask() && vd.spriteMask != null && vd.spriteMask.isCustomRangeActive)
+                    {
+                        var m = vd.spriteMask;
+                        maskBounds.Add(SortPlan.Key(SortingLayer.GetLayerValueFromID(m.backSortingLayerID), m.backSortingOrder));
+                        maskBounds.Add(SortPlan.Key(SortingLayer.GetLayerValueFromID(m.frontSortingLayerID), m.frontSortingOrder));
+                    }
+                    if (oldMode && vd.meshRendererObj != null)
+                        foreach (var r in vd.meshRendererObj.GetComponentsInChildren<Renderer>(true)) if (skip.Add(r)) neverDraw++;
+                }
+            }
             Camera cam = null;
             var ctrl = scrController.instance;
             if (ctrl != null && ctrl.camy != null) cam = ctrl.camy.camobj;
             if (cam == null) cam = Camera.main;
             var sort = new SortPlan();
-            sort.Build(ownedRenderers, skip, cam);
+            var maskModes = new byte[owned.Count];
+            for (int i = 0; i < owned.Count; i++)
+            {
+                var mi = owned[i].spriteRenderer.maskInteraction;
+                maskModes[i] = (byte)(mi == SpriteMaskInteraction.VisibleInsideMask ? 1 : mi == SpriteMaskInteraction.VisibleOutsideMask ? 2 : 0);
+            }
+            sort.Build(ownedRenderers, skip, cam, maskModes, maskBounds);
             long tSort = sw.ElapsedMilliseconds;
 
             int finalOwned = owned.Count - sort.Demoted.Count;
@@ -280,7 +313,7 @@ namespace DecoRenderer
                 maxSeg = Math.Max(maxSeg, s.count);
             }
             o.Add($"맵 {level}: 판정 {verdict}");
-            o.Add($"장식 {mgr.allDecorations.Count}개 (이미지 {visual}), 심사 통과 {owned.Count}, 동점으로 내림 {sort.Demoted.Count}, 최종 맡음 {finalOwned}");
+            o.Add($"장식 {mgr.allDecorations.Count}개 (이미지 {visual}), 심사 통과 {owned.Count}, 동점으로 내림 {sort.Demoted.Count} (그중 마스크 경계 {sort.MaskDemoted}), 최종 맡음 {finalOwned}");
             o.Add($"구간 렌더러 {sort.Segments.Count}개 (크기 1: {s1}, 2~9: {s10}, 10~99: {s100}, 100+: {sBig}, 최대 {maxSeg})");
             o.Add($"동점 구간: 동점 없는 키로 해결 {sort.RunsTiedFree}, 셰이더 순서 가정에 기댐 {sort.RunsShaderDependent} ({sort.ShaderNote}, 우리 셰이더 ID {sort.SegShaderId})");
             o.Add($"아틀라스 예상: 이미지 {spriteIds.Count}개 / 텍스처 {texIds.Count}개, 4096 쪽 {pages}장 (~{pages * 64}MB), 가장 큰 변 {maxSide}, 4092 초과 {oversized}, 스프라이트 없음 {noSprite}, 맵 이미지 목록 {customSprites}");
@@ -298,7 +331,7 @@ namespace DecoRenderer
             o.Add($"맡은 장식 중 점 샘플링 {pointSampled}, 지금 꺼져 있음 {hiddenNow}");
             o.Add("제외 이유: " + Join(reasons));
             if (adm.ForeignPatches.Count > 0) o.Add("다른 모드 패치: " + string.Join(", ", adm.ForeignPatches));
-            o.Add($"카메라 {sort.Cameras}대, 정렬 대상 렌더러 {sort.Renderers}개, 내림 반복 {sort.DemoteIterations}회");
+            o.Add($"카메라 {sort.Cameras}대, 정렬 대상 렌더러 {sort.Renderers}개 (판 중 그리지 않아 뺀 {neverDraw}), 내림 반복 {sort.DemoteIterations}회");
             o.Add(atlasLine);
             o.Add($"걸린 시간: 심사 {tAdm}ms (이벤트·필터 수집 {tAdm0}ms 포함), 정렬 {tSort - tAdm}ms, 전체 {tTotal}ms");
 
@@ -310,6 +343,31 @@ namespace DecoRenderer
                 byLayer.TryGetValue(k, out int c); byLayer[k] = c + s.count;
             }
             o.Add("정렬층별 맡은 수: " + Join(byLayer));
+            // 내림이 일어난 동점 묶음마다, 묶음 안의 맡지 않은(내린 것 제외) 렌더러 종류를 센다
+            var tieKinds = new Dictionary<string, int>();
+            for (int i = 0; i < sort.Entries.Count; )
+            {
+                int j = i;
+                bool anyDemoted = false;
+                var a0 = sort.Entries[i];
+                while (j < sort.Entries.Count)
+                {
+                    var b = sort.Entries[j];
+                    if (b.camMask != a0.camMask || b.sortLayer != a0.sortLayer || b.order != a0.order || b.queue != a0.queue || b.dist != a0.dist) break;
+                    if (b.demoted) anyDemoted = true;
+                    j++;
+                }
+                if (anyDemoted)
+                    for (int k = i; k < j; k++)
+                    {
+                        var b = sort.Entries[k];
+                        if (b.owned >= 0) continue;
+                        string kind = b.r.GetType().Name + "(" + (b.r.sharedMaterial != null && b.r.sharedMaterial.shader != null ? b.r.sharedMaterial.shader.name : "-") + ")'" + b.r.name + "'" + (b.r.gameObject.activeInHierarchy ? "" : "비활성") + (b.r.enabled ? "" : "꺼짐");
+                        tieKinds.TryGetValue(kind, out int c); tieKinds[kind] = c + 1;
+                    }
+                i = j;
+            }
+            o.Add("내림이 난 동점 묶음의 맡지 않은 렌더러: " + Join(tieKinds));
             int shown = 0;
             for (int i = 0; i < sort.Entries.Count && shown < 10; i++)
             {

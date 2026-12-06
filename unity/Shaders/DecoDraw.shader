@@ -3,7 +3,12 @@
 // 텍스처 경로 두 가지: 쪽 배열(_DecoAtlas, 기본) / 원본 텍스처 하나(_DecoTex, DECO_SINGLE).
 Shader "DecoRenderer/DecoDraw"
 {
-    Properties { }
+    Properties
+    {
+        // 마스크 대상 조각: 안쪽 LessEqual(4)/1, 바깥 Greater(5)/1. 기본은 Always(8)로 스텐실을 보지 않는다.
+        _StencilRef ("Stencil Ref", Int) = 0
+        _StencilComp ("Stencil Comp", Int) = 8
+    }
     SubShader
     {
         Tags { "Queue"="Transparent" "RenderType"="Transparent" "IgnoreProjector"="True" "PreviewType"="Plane" }
@@ -11,6 +16,7 @@ Shader "DecoRenderer/DecoDraw"
         ZWrite Off
         Lighting Off
         Blend One OneMinusSrcAlpha
+        Stencil { Ref [_StencilRef] Comp [_StencilComp] Pass Keep }
 
         Pass
         {

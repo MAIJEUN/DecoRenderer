@@ -26,7 +26,8 @@ namespace DecoRenderer
             }
             if (d.isMask()) return "마스크";
             if (d.spriteRenderer == null) return "렌더러없음";
-            if (d.spriteRenderer.maskInteraction != SpriteMaskInteraction.None) return "마스크대상";
+            // 마스크 대상: 옛 방식은 Unity SpriteMask + 스텐실이라 맡는다(스텐실 시점은 SortPlan이 맞춘다). 새 방식은 알파 마스크 RT라 원래 경로.
+            if (d.spriteRenderer.maskInteraction != SpriteMaskInteraction.None && !(ADOBase.controller != null && ADOBase.controller.disableV15Features)) return "마스크대상";
             if (d.spriteRenderer.drawMode != SpriteDrawMode.Simple) return "그리기모드";
             if (blendRef != null) { var b = blendRef(d); if (b != null && b.enabled) return "특수블렌드"; }
             // 반복 타일: 옛 방식(disableV15Features)에서는 Sprites/Tile 재질의 RepeatX/Y로 uv만 곱해 그린다. 그 방식만 맡는다.
@@ -61,6 +62,11 @@ namespace DecoRenderer
 
         public readonly List<ffxMoveDecorationsPlus> MoveEvents = new List<ffxMoveDecorationsPlus>();
         public readonly List<string> ForeignPatches = new List<string>();
+        /// <summary>곡 중에 마스크가 생기거나 없어지거나 범위가 바뀜: 마스크 대상은 맡지 않는다.</summary>
+        public bool MaskRangesUnstable { get; private set; }
+
+        /// <summary>이 장식의 마스크 설정을 곡 중 이벤트가 바꾸는지.</summary>
+        public bool MaskMayChange(scrDecoration d) => maskChangeTargets.Contains(d);
 
         public Admission(scrDecorationManager mgr)
         {
@@ -76,7 +82,13 @@ namespace DecoRenderer
                 {
                     MoveEvents.Add(mv);
                     if (mv.maskingTypeUsed || mv.maskingTargetUsed || mv.useMaskingDepthUsed || mv.maskingFrontDepthUsed || mv.maskingBackDepthUsed)
-                        foreach (var d in Targets(mv)) maskChangeTargets.Add(d);
+                        foreach (var d in Targets(mv))
+                        {
+                            maskChangeTargets.Add(d);
+                            // 마스크가 생기거나 없어지거나 범위가 바뀌면 SortPlan이 맞춘 스텐실 시점이 틀어진다
+                            if (mv.maskingTypeUsed || mv.useMaskingDepthUsed || mv.maskingFrontDepthUsed || mv.maskingBackDepthUsed)
+                                if (mv.maskingTypeUsed || (d is scrVisualDecoration mvd && mvd.isMask())) MaskRangesUnstable = true;
+                        }
                     // 1e 구간 실행이 모르는 변화: 원본 크기(자식 위치가 다음 SetPosition까지 옛 배율을 씀), 배치 종류가 행성·카메라 쪽으로 바뀜
                     if (mv.originalSizeUsed)
                         foreach (var d in Targets(mv)) moveChange[d] = "곡중원본크기";
@@ -135,6 +147,7 @@ namespace DecoRenderer
             if (r != null) return r;
             if (filterTargets.Contains(v)) return "필터대상";
             if (maskChangeTargets.Contains(v)) return "곡중마스크바뀜";
+            if (v.spriteRenderer.maskInteraction != SpriteMaskInteraction.None && MaskRangesUnstable) return "마스크범위바뀜";
             if (moveChange.TryGetValue(v, out var mc)) return mc;
             return null;
         }

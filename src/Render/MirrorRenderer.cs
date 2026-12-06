@@ -34,7 +34,7 @@ namespace DecoRenderer
         const long SingleFlag = 1L << 40;
         const int TR = Tr.Count;
 
-        struct Piece { public long key; public int start, count, seg; public Texture tex; public Vector4 texel; }
+        struct Piece { public long key; public int start, count, seg; public Texture tex; public Vector4 texel; public byte mask; }
 
         sealed class PieceObj
         {
@@ -51,7 +51,9 @@ namespace DecoRenderer
             public uint wrap;   // DecoInst.WrapU/WrapV: 원본 텍스처의 감싸기 상태
         }
 
-        static readonly int idRepeatX = Shader.PropertyToID("RepeatX"), idRepeatY = Shader.PropertyToID("RepeatY");
+        static readonly int idRepeatX = Shader.PropertyToID("RepeatX"), idRepeatY = Shader.PropertyToID("RepeatY"),
+            idStencilComp = Shader.PropertyToID("_StencilComp"), idStencilRef = Shader.PropertyToID("_StencilRef");
+        byte[] maskMode;   // 장식별 마스크 대상 종류(0 없음, 1 안쪽, 2 바깥). 곡 중에 바뀌는 장식은 맡지 않는다.
 
         struct ReadMatrices : IJobParallelForTransform
         {
@@ -226,6 +228,7 @@ namespace DecoRenderer
             crel = new Matrix4x4[n];
             zs = new float[n];
             plannedOrder = new int[n];
+            maskMode = new byte[n];
             staticDirtyFlag = new bool[n];
             var trs = new Transform[n];
             var ownedSet = new HashSet<scrDecoration>();
@@ -242,6 +245,7 @@ namespace DecoRenderer
                 hidden.Add(sr);
                 zs[k] = sr.transform.position.z;
                 plannedOrder[k] = sr.sortingOrder;
+                maskMode[k] = (byte)(sr.maskInteraction == SpriteMaskInteraction.VisibleInsideMask ? 1 : sr.maskInteraction == SpriteMaskInteraction.VisibleOutsideMask ? 2 : 0);
                 // 스프라이트 렌더러에서 childTransform까지 로컬 변환을 곱한다(역행렬을 쓰지 않아 크기 0이어도 된다).
                 var m = Matrix4x4.identity;
                 for (var t = sr.transform; t != null && t != v.childTransform; t = t.parent)
@@ -643,6 +647,7 @@ namespace DecoRenderer
             var segs = plan.Sort.Segments;
             int segIdx = 0, segEnd = segs.Count > 0 ? segs[0].count : 0;
             long curKey = long.MinValue;
+            byte curMask = 0;
             for (int k = 0; k < n; k++)
             {
                 bool segStart = k == 0;
@@ -650,19 +655,19 @@ namespace DecoRenderer
                 ref var c = ref cache[k];
                 if (!vis[k])
                 {
-                    if (segStart || curKey == long.MinValue) StartPiece(ref curKey, curKey == long.MinValue ? 0 : curKey, k, segIdx, null, Vector4.zero);
+                    if (segStart || curKey == long.MinValue) StartPiece(ref curKey, curKey == long.MinValue ? 0 : curKey, k, segIdx, null, Vector4.zero, curMask);
                     else Extend();
                     continue;
                 }
-                if (segStart || c.key != curKey) StartPiece(ref curKey, c.key, k, segIdx, c.tex, c.texel);
+                if (segStart || c.key != curKey || maskMode[k] != curMask) { curMask = maskMode[k]; StartPiece(ref curKey, c.key, k, segIdx, c.tex, c.texel, curMask); }
                 else Extend();
             }
         }
 
-        void StartPiece(ref long curKey, long key, int start, int seg, Texture tex, Vector4 texel)
+        void StartPiece(ref long curKey, long key, int start, int seg, Texture tex, Vector4 texel, byte mask)
         {
             curKey = key;
-            pieces.Add(new Piece { key = key, start = start, count = 1, seg = seg, tex = tex, texel = texel });
+            pieces.Add(new Piece { key = key, start = start, count = 1, seg = seg, tex = tex, texel = texel, mask = mask });
         }
 
         void Extend()
@@ -678,7 +683,7 @@ namespace DecoRenderer
             for (int i = 0; i < pieces.Count; i++)
             {
                 var a = prev[i]; var b = pieces[i];
-                if (a.key != b.key || a.start != b.start || a.count != b.count || a.seg != b.seg) return false;
+                if (a.key != b.key || a.start != b.start || a.count != b.count || a.seg != b.seg || a.mask != b.mask) return false;
                 if (a.tex != b.tex && b.tex != null) return false;
             }
             return true;
@@ -710,6 +715,9 @@ namespace DecoRenderer
                 mat.SetInt("_DecoStart", p.start);
                 mat.SetInt("_DecoCount", p.count);
                 mat.SetVector("_DecoTexel", p.texel);
+                // 마스크 대상: Unity 스프라이트 마스크와 같은 비교(MaskProbe 실측). 안쪽 = 스텐실 ≥ 1, 바깥 = 스텐실 0.
+                mat.SetInt(idStencilComp, p.mask == 1 ? (int)CompareFunction.LessEqual : p.mask == 2 ? (int)CompareFunction.Greater : (int)CompareFunction.Always);
+                mat.SetInt(idStencilRef, p.mask != 0 ? 1 : 0);
                 if (p.tex != null && (p.key & SingleFlag) != 0)
                 {
                     mat.EnableKeyword("DECO_SINGLE");

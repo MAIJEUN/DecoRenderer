@@ -13,6 +13,7 @@ public static class DecoRendererBuild
     {
         "Assets/Shaders/DecoDraw.shader",
         "Assets/Shaders/DecoEval.compute",
+        "Assets/Shaders/StencilProbe.shader",
     };
 
     public static void Run()

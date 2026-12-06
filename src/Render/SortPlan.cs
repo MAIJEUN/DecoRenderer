@@ -17,6 +17,7 @@ namespace DecoRenderer
             public Renderer r;
             public int owned;          // 맡은 장식 번호, 아니면 -1
             public bool demoted;
+            public byte mask;          // 맡은 장식의 마스크 대상 종류: 0 없음, 1 안쪽, 2 바깥
             public int camMask, unityLayer, sortLayer, order, queue;
             public float dist;
             public int shaderId, matId, rid;
@@ -36,13 +37,26 @@ namespace DecoRenderer
         public readonly List<int> DrawOrder = new List<int>();
         public readonly HashSet<int> Demoted = new HashSet<int>();
 
-        public int Cameras, Renderers, RunsTiedFree, RunsShaderDependent, DemoteIterations;
+        public int Cameras, Renderers, RunsTiedFree, RunsShaderDependent, DemoteIterations, MaskDemoted;
+        long[] bounds = new long[0];
+        readonly HashSet<long> onBound = new HashSet<long>();
+
+        /// <summary>정렬 위치(정렬층 값, 순서)를 비교 가능한 수 하나로.</summary>
+        public static long Key(int layerValue, int order) => ((long)layerValue << 32) + order;
         public int SegShaderId;
         public string ShaderNote = "";
 
         /// <summary>owned[i]의 렌더러가 맡은 장식 i. ownedSkip은 맡은 장식에 딸려 함께 꺼질 렌더러(마스크·메시).</summary>
-        public void Build(IList<Renderer> owned, HashSet<Renderer> ownedSkip, Camera mainCam)
+        /// <summary>
+        /// maskModes[i]: owned[i]가 마스크 대상인지(1 안쪽, 2 바깥). maskBounds: 사용자 범위 마스크의 뒤·앞 위치(Key).
+        /// Unity 스프라이트는 뒤 &lt; 위치 ≤ 앞이면 그 마스크를 보고, 우리 구간 렌더러는 그리는 위치 q에서 뒤 ≤ q &lt; 앞이면 본다(MaskProbe 실측):
+        /// 같은 정렬 키에서 스프라이트 → 마스크 시작·끝 → 우리 순서다. 그래서 마스크 대상은 경계 위치에 있지 않고, 구간의 그리는 위치와의 사이에 경계가 없을 때만 맡는다.
+        /// </summary>
+        public void Build(IList<Renderer> owned, HashSet<Renderer> ownedSkip, Camera mainCam, byte[] maskModes, List<long> maskBounds)
         {
+            bounds = maskBounds.ToArray();
+            Array.Sort(bounds);
+            foreach (var b in bounds) onBound.Add(b);
             var cams = Camera.allCameras;
             Cameras = cams.Length;
             var ownedIndex = new Dictionary<Renderer, int>(owned.Count);
@@ -65,6 +79,7 @@ namespace DecoRenderer
                 {
                     r = r,
                     owned = ownedIndex.TryGetValue(r, out int oi) ? oi : -1,
+                    mask = oi >= 0 && ownedIndex.ContainsKey(r) && maskModes != null ? maskModes[oi] : (byte)0,
                     camMask = mask,
                     unityLayer = layer,
                     sortLayer = SortingLayer.GetLayerValueFromID(r.sortingLayerID),
@@ -147,6 +162,18 @@ namespace DecoRenderer
                     continue;
                 }
 
+                // 마스크 대상: 구간이 그려지는 위치에서 보이는 마스크 묶음이 원래와 같아야 한다
+                bool maskDrop = false;
+                long q = Key(Entries[pick].sortLayer, Entries[pick].order);
+                bool qOn = onBound.Contains(q);
+                for (int k = s; k <= e; k++)
+                {
+                    if (Entries[k].mask == 0) continue;
+                    long p = Key(Entries[k].sortLayer, Entries[k].order);
+                    if (qOn || onBound.Contains(p) || BoundBetween(p, q)) { Demote(k); MaskDemoted++; maskDrop = true; }
+                }
+                if (maskDrop) { changed = true; continue; }
+
                 if (final)
                 {
                     if (tiedBefore || tiedAfter) { if (relies) RunsShaderDependent++; else RunsTiedFree++; }
@@ -162,6 +189,16 @@ namespace DecoRenderer
                 }
             }
             return changed;
+        }
+
+        /// <summary>a와 b 사이(양 끝 제외)에 마스크 경계가 있는지.</summary>
+        bool BoundBetween(long a, long b)
+        {
+            if (a == b || bounds.Length == 0) return false;
+            long lo = Math.Min(a, b), hi = Math.Max(a, b);
+            int i = Array.BinarySearch(bounds, lo + 1);
+            if (i < 0) i = ~i;
+            return i < bounds.Length && bounds[i] < hi;
         }
 
         void Demote(int k)

@@ -13,6 +13,8 @@ namespace DecoRenderer
 
         public static Shader Draw { get; private set; }
         public static ComputeShader Eval { get; private set; }
+        /// <summary>조사용 단색 스텐실 셰이더(Diag). 없어도 렌더러는 돈다.</summary>
+        public static Shader Probe { get; private set; }
         public static string Error { get; private set; }
 
         public static bool Ready => Draw != null && Eval != null;
@@ -41,6 +43,7 @@ namespace DecoRenderer
                 if (bundle == null) { Error = "번들 불러오기 실패"; return false; }
                 Draw = bundle.LoadAsset<Shader>("Assets/Shaders/DecoDraw.shader");
                 Eval = bundle.LoadAsset<ComputeShader>("Assets/Shaders/DecoEval.compute");
+                Probe = bundle.LoadAsset<Shader>("Assets/Shaders/StencilProbe.shader");
                 if (Draw == null || Eval == null) { Error = "번들 안에 셰이더 없음"; return false; }
                 if (!Draw.isSupported) { Error = "그리기 셰이더가 이 그래픽 API에서 지원되지 않음 (" + SystemInfo.graphicsDeviceType + ")"; Draw = null; return false; }
                 Log.Info($"셰이더 번들 불러옴: {SystemInfo.graphicsDeviceType}, 번들 {bytes.Length / 1024}KB");

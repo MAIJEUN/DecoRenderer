@@ -28,6 +28,7 @@ namespace DecoRenderer
         {
             if (Enabled) return;
             harmony = new HarmonyLib.Harmony(Id);
+            LeakFix.Patch(harmony);
             try
             {
                 UpperBound.Patch(harmony);

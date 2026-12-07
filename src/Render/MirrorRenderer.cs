@@ -28,6 +28,75 @@ namespace DecoRenderer
         public static string VerifyStatus = "";
         /// <summary>설정 창이 그릴 때만 만든다(곡 중 문자열 할당을 피함).</summary>
         public static string Status => inst != null ? inst.StatusText() : "";
+
+        /// <summary>조사용(MCP invoke): 조각 렌더러를 켜고 끈다. 원래 렌더러는 그대로 꺼 둔다.</summary>
+        public static string DiagPieces(bool on)
+        {
+            if (inst == null) return "미러 없음";
+            int k = 0;
+            foreach (var po in inst.pool) if (po.mr != null && po.go.activeSelf) { po.mr.enabled = on; k++; }
+            return $"조각 {k}개 {(on ? "켬" : "끔")}";
+        }
+
+        static string diagVisLast = "";
+        static bool diagVisPending;
+
+        /// <summary>
+        /// 조사용(MCP invoke): GPU 결과 버퍼를 비동기로 읽어, 보이는(보임 플래그·알파 > 0) 장식 목록을 파일로 남긴다.
+        /// 같은 곡 시간에 두 세션의 목록을 비교해 빠진 장식을 찾는다. 부를 때마다 직전 결과를 돌려준다.
+        /// </summary>
+        public static string DiagVisible(string path)
+        {
+            if (inst == null) return "미러 없음";
+            if (diagVisPending) return "읽는 중";
+            var m = inst;
+            float song = scrConductor.instance != null ? (float)scrConductor.instance.songposition_minusi : -1f;
+            diagVisPending = true;
+            AsyncGPUReadback.Request(m.instBuf, req =>
+            {
+                diagVisPending = false;
+                if (inst != m || req.hasError) { diagVisLast = "읽기 실패"; return; }
+                var data = req.GetData<DecoInst>();
+                var sb = new System.Text.StringBuilder();
+                int vis = 0;
+                for (int k = 0; k < m.n && k < data.Length; k++)
+                {
+                    var d = data[k];
+                    if ((d.flags & DecoInst.Visible) == 0u || d.color.w <= 0f) continue;
+                    vis++;
+                    sb.Append(k).Append('\t').Append(m.decos[k] != null ? m.decos[k].name : "-").Append('\t')
+                      .Append(d.origin.x.ToString("0.0")).Append(',').Append(d.origin.y.ToString("0.0")).Append('\t')
+                      .Append(d.color.w.ToString("0.00")).Append('\t').Append(d.uvRect.ToString("0.000")).Append('\n');
+                }
+                try { System.IO.File.WriteAllText(path, $"# 곡 {song:0.00}초, 보임 {vis}/{m.n}\n" + sb); } catch (System.Exception e) { diagVisLast = "쓰기 실패: " + e.Message; return; }
+                diagVisLast = $"곡 {song:0.00}초 보임 {vis}/{m.n} → {path}";
+            });
+            return diagVisLast;
+        }
+
+        /// <summary>조사용(MCP invoke): 맡은 원래 렌더러의 forceRenderingOff를 바꾼다(true = 원래 렌더러도 그림).</summary>
+        public static string DiagOriginals(bool show)
+        {
+            if (inst == null) return "미러 없음";
+            foreach (var sr in inst.hidden) if (sr != null) sr.forceRenderingOff = !show;
+            return $"원래 렌더러 {inst.hidden.Count}개 {(show ? "보임" : "숨김")}";
+        }
+
+        /// <summary>조사용(MCP invoke): 조각마다 장식 수·텍스처·크기.</summary>
+        public static string DiagPieceInfo(int max)
+        {
+            if (inst == null) return "미러 없음";
+            var sb = new System.Text.StringBuilder();
+            long px = 0;
+            for (int i = 0; i < inst.pieces.Count; i++)
+            {
+                var p = inst.pieces[i];
+                if (p.tex != null) px += (long)p.tex.width * p.tex.height;
+                if (i < max) sb.Append($"#{i} 장식 {p.count} 단독 {(p.key & SingleFlag) != 0} 텍스처 '{(p.tex != null ? p.tex.name : "-")}' {(p.tex != null ? p.tex.width + "x" + p.tex.height + " mip" + p.tex.mipmapCount + " " + p.tex.filterMode : "")} 마스크 {p.mask}\n");
+            }
+            sb.Insert(0, $"조각 {inst.pieces.Count}, 텍스처 픽셀 합 {px / 1000000}M\n");
+            return sb.ToString();
+        }
         /// <summary>마지막 판에서 미러를 시작하지 않은 이유(자동 판정 등). 시작했으면 빈 문자열.</summary>
         public static string SkipReason = "";
 
@@ -165,6 +234,14 @@ namespace DecoRenderer
             if (SkipReason.Length > 0)
             {
                 Log.Info($"미러 그리기 안 함(자동 판정): {SkipReason}, 원래 경로로 둠");
+                return;
+            }
+            var stale = p.Stale();
+            if (stale != null)
+            {
+                p.Expired = true;
+                SkipReason = "계획 이후 바뀜";
+                Log.Info($"미러 그리기 안 함: 계획을 만든 뒤 장식 상태가 바뀜({stale}). 이번 판은 원래 경로, 다음 판 준비 때 계획을 다시 만듦");
                 return;
             }
             if (!Mod.Patched) { Log.Error("미러 그리기: 패치가 실패해 시작하지 않음"); return; }

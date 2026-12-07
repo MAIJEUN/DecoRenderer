@@ -19,7 +19,7 @@ namespace DecoRenderer
             public bool demoted;
             public byte mask;          // 맡은 장식의 마스크 대상 종류: 0 없음, 1 안쪽, 2 바깥
             public int camMask, unityLayer, sortLayer, order, queue;
-            public float dist;
+            public float dist, z;      // z: 계획을 만든 때의 월드 z (판 시작 때 바뀌었는지 본다)
             public int shaderId, matId, rid;
         }
 
@@ -37,6 +37,8 @@ namespace DecoRenderer
         public readonly List<int> DrawOrder = new List<int>();
         public readonly HashSet<int> Demoted = new HashSet<int>();
 
+        /// <summary>계획을 만든 때 켜져 있던 카메라들의 cullingMask(정렬해 둠). 판 시작 때 카메라 구성이 바뀌었는지 본다.</summary>
+        public int[] CamMasks = new int[0];
         public int Cameras, Renderers, RunsTiedFree, RunsShaderDependent, DemoteIterations, MaskDemoted;
         long[] bounds = new long[0];
         readonly HashSet<long> onBound = new HashSet<long>();
@@ -59,6 +61,9 @@ namespace DecoRenderer
             foreach (var b in bounds) onBound.Add(b);
             var cams = Camera.allCameras;
             Cameras = cams.Length;
+            CamMasks = new int[cams.Length];
+            for (int c = 0; c < cams.Length; c++) CamMasks[c] = cams[c].cullingMask;
+            Array.Sort(CamMasks);
             var ownedIndex = new Dictionary<Renderer, int>(owned.Count);
             for (int i = 0; i < owned.Count; i++) ownedIndex[owned[i]] = i;
 
@@ -86,6 +91,7 @@ namespace DecoRenderer
                     order = r.sortingOrder,
                     queue = mat != null ? mat.renderQueue : 3000,
                     dist = Vector3.Dot(r.transform.position - camPos, camFwd),
+                    z = r.transform.position.z,
                     shaderId = mat != null && mat.shader != null ? mat.shader.GetInstanceID() : 0,
                     matId = mat != null ? mat.GetInstanceID() : 0,
                     rid = r.GetInstanceID(),

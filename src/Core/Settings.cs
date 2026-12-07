@@ -42,6 +42,8 @@ namespace DecoRenderer
         public bool Verify = false;
         /// <summary>1g 자동 판정: 맡을 장식이 이보다 적은 맵은 미러를 쓰지 않고 원래 경로로 둔다(0이면 항상 씀).</summary>
         public int MirrorMinOwned = 1000;
+        /// <summary>게임의 재질 누수 고침: 장식이 파괴될 때 게임이 남기는 메시 렌더러 재질을 지운다.</summary>
+        public bool FixMaterialLeak = true;
 
         string path;
 
@@ -87,6 +89,7 @@ namespace DecoRenderer
                 if (kv.TryGetValue("AtlasMaxMB", out v)) int.TryParse(v, out s.AtlasMaxMB);
                 if (kv.TryGetValue("Verify", out v)) bool.TryParse(v, out s.Verify);
                 if (kv.TryGetValue("MirrorMinOwned", out v)) int.TryParse(v, out s.MirrorMinOwned);
+                if (kv.TryGetValue("FixMaterialLeak", out v)) bool.TryParse(v, out s.FixMaterialLeak);
                 if (kv.TryGetValue("Mode", out v) && Enum.TryParse(v, true, out UpperMode m)) s.Mode = m;
                 if (kv.TryGetValue("WarmupSeconds", out v)) float.TryParse(v, NumberStyles.Float, CultureInfo.InvariantCulture, out s.WarmupSeconds);
             }
@@ -110,6 +113,7 @@ namespace DecoRenderer
                     "AtlasMaxMB=" + AtlasMaxMB,
                     "Verify=" + Verify,
                     "MirrorMinOwned=" + MirrorMinOwned,
+                    "FixMaterialLeak=" + FixMaterialLeak,
                     "WarmupSeconds=" + WarmupSeconds.ToString(CultureInfo.InvariantCulture),
                 });
             }

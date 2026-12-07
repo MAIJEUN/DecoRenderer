@@ -40,10 +40,58 @@ namespace DecoRenderer
             {
                 var m = scrDecorationManager.instance;
                 if (Manager == null || m != Manager || m.allDecorations != AllRef || AllRef == null || AllRef.Count != AllCount) return false;
-                if (Level != Session.LevelName()) return false;
-                for (int i = 0; i < Owned.Count && i < 8; i++) if (Owned[i] == null) return false;
+                if (Expired || Level != Session.LevelName()) return false;
+                // 맡은 장식이 지워졌는지: 부를 때마다 1024개씩 돌아가며 본다(전부 보면 수만 개라 매번은 비싸다).
+                int cnt = Owned.Count;
+                for (int j = 0; j < cnt && j < 1024; j++)
+                {
+                    if (validCursor >= cnt) validCursor = 0;
+                    if (Owned[validCursor++] == null) return false;
+                }
                 return true;
             }
+        }
+        int validCursor;
+
+        /// <summary>판 시작 때 상태가 계획과 달라 이 계획을 버렸다. 다음 판 준비 때 다시 만든다.</summary>
+        public bool Expired;
+
+        /// <summary>
+        /// 계획을 만든 뒤 맡은 장식의 정렬 순서·정렬층·레이어·깊이·마스크 대상, 또는 카메라 구성이 바뀌었는지. 바뀌었으면 요약, 아니면 null.
+        /// 계획은 판 준비 때 만들고 다음 판에도 다시 쓰므로, 그 사이에 게임이 바꾼 것이 있으면 구간·스텐실이 어긋나 장식이 가려질 수 있다.
+        /// </summary>
+        public string Stale()
+        {
+            var cams = Camera.allCameras;
+            var masks = new int[cams.Length];
+            for (int c = 0; c < cams.Length; c++) masks[c] = cams[c].cullingMask;
+            Array.Sort(masks);
+            if (masks.Length != Sort.CamMasks.Length) return $"카메라 {Sort.CamMasks.Length}대 → {masks.Length}대";
+            for (int c = 0; c < masks.Length; c++) if (masks[c] != Sort.CamMasks[c]) return "카메라가 그리는 레이어가 바뀜";
+            int order = 0, layer = 0, z = 0, mask = 0, gone = 0;
+            string first = null;
+            foreach (var e in Sort.Entries)
+            {
+                if (e.owned < 0 || Sort.Demoted.Contains(e.owned)) continue;
+                var r = e.r as SpriteRenderer;
+                if (r == null || Owned[e.owned] == null) { gone++; continue; }
+                bool bad = false;
+                if (r.sortingOrder != e.order || SortingLayer.GetLayerValueFromID(r.sortingLayerID) != e.sortLayer) { order++; bad = true; }
+                if (r.gameObject.layer != e.unityLayer) { layer++; bad = true; }
+                float nz = r.transform.position.z;
+                if (Mathf.Abs(nz - e.z) > 1e-3f) { z++; bad = true; }
+                if (MaskOf(r) != e.mask) { mask++; bad = true; }
+                if (bad && first == null)
+                    first = $"'{r.name}' 순서 {e.order}→{r.sortingOrder}, 레이어 {e.unityLayer}→{r.gameObject.layer}, 깊이 {e.z:G6}→{nz:G6}, 마스크 {e.mask}→{MaskOf(r)}";
+            }
+            if (order + layer + z + mask + gone == 0) return null;
+            return $"순서 {order}, 레이어 {layer}, 깊이 {z}, 마스크 {mask}, 사라짐 {gone} (예: {first ?? "-"})";
+        }
+
+        public static byte MaskOf(SpriteRenderer r)
+        {
+            var mi = r.maskInteraction;
+            return (byte)(mi == SpriteMaskInteraction.VisibleInsideMask ? 1 : mi == SpriteMaskInteraction.VisibleOutsideMask ? 2 : 0);
         }
 
         /// <summary>맡은 장식이 지금 쓰는 텍스처와 곡 중 바뀌어 들어올 이미지로 쪽 배열을 만든다.</summary>

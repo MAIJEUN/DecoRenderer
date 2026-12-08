@@ -38,6 +38,10 @@ namespace DecoRenderer
         public bool Mirror = false;
         /// <summary>쪽 배열 메모리 상한(MB).</summary>
         public int AtlasMaxMB = 1024;
+        /// <summary>2c: 쪽 배열 대신 조각마다 원본 텍스처를 여러 장 붙여 그린다(VRAM에 텍스처를 두 벌 두지 않음).</summary>
+        public bool MultiTex = true;
+        /// <summary>2c: 조각 하나에 붙이는 텍스처 수 상한(1~16). 측정용.</summary>
+        public int MultiTexSlots = 16;
         /// <summary>1d 상태 비교: 원래 장식 계산도 함께 돌리고 GPU 결과·CPU 식·실제 행렬을 비교한다.</summary>
         public bool Verify = false;
         /// <summary>1g 자동 판정: 맡을 장식이 이보다 적은 맵은 미러를 쓰지 않고 원래 경로로 둔다(0이면 항상 씀).</summary>
@@ -87,6 +91,8 @@ namespace DecoRenderer
                 if (kv.TryGetValue("PlanLog", out v)) bool.TryParse(v, out s.PlanLog);
                 if (kv.TryGetValue("Mirror", out v)) bool.TryParse(v, out s.Mirror);
                 if (kv.TryGetValue("AtlasMaxMB", out v)) int.TryParse(v, out s.AtlasMaxMB);
+                if (kv.TryGetValue("MultiTex", out v)) bool.TryParse(v, out s.MultiTex);
+                if (kv.TryGetValue("MultiTexSlots", out v)) int.TryParse(v, out s.MultiTexSlots);
                 if (kv.TryGetValue("Verify", out v)) bool.TryParse(v, out s.Verify);
                 if (kv.TryGetValue("MirrorMinOwned", out v)) int.TryParse(v, out s.MirrorMinOwned);
                 if (kv.TryGetValue("FixMaterialLeak", out v)) bool.TryParse(v, out s.FixMaterialLeak);
@@ -111,6 +117,8 @@ namespace DecoRenderer
                     "PlanLog=" + PlanLog,
                     "Mirror=" + Mirror,
                     "AtlasMaxMB=" + AtlasMaxMB,
+                    "MultiTex=" + MultiTex,
+                    "MultiTexSlots=" + MultiTexSlots,
                     "Verify=" + Verify,
                     "MirrorMinOwned=" + MirrorMinOwned,
                     "FixMaterialLeak=" + FixMaterialLeak,

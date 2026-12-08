@@ -120,6 +120,8 @@ namespace DecoRenderer
             Atlas?.Dispose();
             Atlas = null;
         }
+
+        public void DisposeAtlas() => Dispose();
     }
 
     internal static class RenderPlan
@@ -343,8 +345,9 @@ namespace DecoRenderer
             // ---- 맵 단위 판정 (1g): 원래 경로로 둘 맵이면 쪽 배열(수백 MB)도 만들지 않는다 ----
             plan.Blocked = adm.ForeignPatches.Count > 0 ? "다른 모드가 장식 메서드를 패치함" : null;
             string refuse = plan.Refuse(Mod.Settings.MirrorMinOwned);
-            string atlasLine = !Mod.Settings.Mirror ? "쪽 배열: 안 만듦 (미러 그리기 꺼짐)" : "쪽 배열: 안 만듦 (원래 경로 판정)";
-            if (Mod.Settings.Mirror && refuse == null)
+            string atlasLine = !Mod.Settings.Mirror ? "쪽 배열: 안 만듦 (미러 그리기 꺼짐)" : Mod.Settings.MultiTex ? "쪽 배열: 안 만듦 (원본 텍스처 여러 장 방식)" : "쪽 배열: 안 만듦 (원래 경로 판정)";
+            // 여러 장 방식이면 만들지 않는다. 만들었다가 지워도 그 사이 게임 텍스처가 VRAM 밖으로 밀려나 그 세션 내내 느려진다(CICADA에서 측정).
+            if (Mod.Settings.Mirror && !Mod.Settings.MultiTex && refuse == null)
             {
                 long t0 = sw.ElapsedMilliseconds;
                 plan.EnsureAtlas();

@@ -92,18 +92,96 @@ namespace DecoRenderer
             {
                 var p = inst.pieces[i];
                 if (p.tex != null) px += (long)p.tex.width * p.tex.height;
-                if (i < max) sb.Append($"#{i} 장식 {p.count} 단독 {(p.key & SingleFlag) != 0} 텍스처 '{(p.tex != null ? p.tex.name : "-")}' {(p.tex != null ? p.tex.width + "x" + p.tex.height + " mip" + p.tex.mipmapCount + " " + p.tex.filterMode : "")} 마스크 {p.mask}\n");
+                for (int t = 0; t < p.texCount; t++) { var tx = inst.ptex[p.texStart + t]; if (tx != null) px += (long)tx.width * tx.height; }
+                if (i < max) sb.Append($"#{i} 장식 {p.count} 텍스처 {p.texCount}장 단독 {(p.key & SingleFlag) != 0} 텍스처 '{(p.tex != null ? p.tex.name : "-")}' {(p.tex != null ? p.tex.width + "x" + p.tex.height + " mip" + p.tex.mipmapCount + " " + p.tex.filterMode : "")} 마스크 {p.mask}\n");
             }
             sb.Insert(0, $"조각 {inst.pieces.Count}, 텍스처 픽셀 합 {px / 1000000}M\n");
             return sb.ToString();
         }
+        /// <summary>조사용(MCP invoke): 조각 하나에 원본 텍스처를 최대 N장 붙이면(쪽 배열 없이) 지금 보이는 상태로 조각이 몇 개 나오는지. 공백으로 구분한 N 목록.</summary>
+        public static string DiagMultiEstimate(string ns)
+        {
+            if (inst == null) return "미러 없음";
+            var m = inst;
+            var sb = new System.Text.StringBuilder($"지금 조각 {m.pieces.Count}");
+            var segs = m.plan.Sort.Segments;
+            var set = new HashSet<int>();
+            foreach (var tok in ns.Split(' '))
+            {
+                int N = int.Parse(tok);
+                int count = 0, segIdx = 0, segEnd = segs.Count > 0 ? segs[0].count : 0, visible = 0;
+                byte curMask = 255;
+                bool open = false;
+                set.Clear();
+                for (int k = 0; k < m.n; k++)
+                {
+                    bool segStart = k == 0;
+                    while (k >= segEnd && segIdx + 1 < segs.Count) { segIdx++; segEnd = segs[segIdx].start + segs[segIdx].count; segStart = true; }
+                    if (segStart) { open = false; set.Clear(); }
+                    if (!m.vis[k]) { if (!open) { open = true; count++; } continue; }
+                    visible++;
+                    int id = m.cache[k].tex != null ? m.cache[k].tex.GetInstanceID() : 0;
+                    if (open && set.Count == 0) { curMask = m.maskMode[k]; set.Add(id); continue; }   // 보이지 않는 장식만 있던 조각에 이어 붙임
+                    if (!open || m.maskMode[k] != curMask || (!set.Contains(id) && set.Count >= N))
+                    {
+                        count++; open = true; set.Clear(); curMask = m.maskMode[k];
+                    }
+                    set.Add(id);
+                }
+                sb.Append($", N={N}: {count}");
+            }
+            return sb.ToString();
+        }
+
+        /// <summary>조사용(MCP invoke): 지금 보이는 맡은 장식의 스프라이트 메시가 사각형보다 얼마나 작은지(Tight 메시). 원래는 메시만 칠하고 우리는 사각형 전체를 칠한다.</summary>
+        public static string DiagTight()
+        {
+            if (inst == null) return "미러 없음";
+            var m = inst;
+            int vis = 0, tight = 0;
+            double rectArea = 0, meshArea = 0, bigRect = 0, bigMesh = 0;
+            var seen = new Dictionary<int, double>();
+            for (int k = 0; k < m.n; k++)
+            {
+                if (!m.vis[k]) continue;
+                var sp = m.cache[k].sprite;
+                if (sp == null) continue;
+                vis++;
+                int id = sp.GetInstanceID();
+                if (!seen.TryGetValue(id, out double ratio))
+                {
+                    var v = sp.vertices; var t = sp.triangles;
+                    double a = 0;
+                    for (int i = 0; i + 2 < t.Length; i += 3)
+                    {
+                        Vector2 p0 = v[t[i]], p1 = v[t[i + 1]], p2 = v[t[i + 2]];
+                        a += Mathf.Abs((p1.x - p0.x) * (p2.y - p0.y) - (p2.x - p0.x) * (p1.y - p0.y)) * 0.5;
+                    }
+                    double r = (double)sp.rect.width * sp.rect.height / (sp.pixelsPerUnit * sp.pixelsPerUnit);
+                    ratio = r > 0 ? a / r : 1;
+                    seen[id] = ratio;
+                }
+                if (ratio < 0.999) tight++;
+                // 화면에서의 크기 대신 원본 픽셀 크기로 가중(큰 이미지가 칠하는 양이 많다)
+                double area = (double)sp.rect.width * sp.rect.height;
+                rectArea += area; meshArea += area * ratio;
+                if (sp.rect.width * sp.rect.height > 2048 * 2048) { bigRect += area; bigMesh += area * ratio; }
+            }
+            return $"보이는 맡은 장식 {vis}, 사각형보다 작은 메시 {tight}, 스프라이트 {seen.Count}종, 픽셀 가중 메시/사각형 {(rectArea > 0 ? meshArea / rectArea : 1):P1}, 큰 이미지(2048²+) {(bigRect > 0 ? bigMesh / bigRect : 1):P1}";
+        }
+
         /// <summary>마지막 판에서 미러를 시작하지 않은 이유(자동 판정 등). 시작했으면 빈 문자열.</summary>
         public static string SkipReason = "";
 
         const long SingleFlag = 1L << 40;
         const int TR = Tr.Count;
 
-        struct Piece { public long key; public int start, count, seg; public Texture tex; public Vector4 texel; public byte mask; }
+        struct Piece { public long key; public int start, count, seg; public Texture tex; public Vector4 texel; public byte mask; public int texStart, texCount; }
+        /// <summary>2c: 조각 하나에 붙이는 원본 텍스처 수. 셰이더 DECO_SLOTS와 같아야 한다.</summary>
+        const int Slots = 16;
+        static readonly int[] idSlotTex = MakeSlotIds();
+        static readonly int idSlotTexels = Shader.PropertyToID("_DecoTexels");
+        static int[] MakeSlotIds() { var a = new int[Slots]; for (int i = 0; i < Slots; i++) a[i] = Shader.PropertyToID("_DecoT" + i); return a; }
 
         sealed class PieceObj
         {
@@ -156,6 +234,10 @@ namespace DecoRenderer
         readonly Dictionary<scrVisualDecoration, int> index = new Dictionary<scrVisualDecoration, int>();
         List<scrDecoration> keep;
         readonly List<Piece> pieces = new List<Piece>(), prev = new List<Piece>();
+        readonly List<Texture> ptex = new List<Texture>(), prevTex = new List<Texture>();   // 2c: 조각마다 붙인 텍스처(texStart부터 texCount장)
+        readonly Vector4[] slotTexels = new Vector4[Slots];
+        int slotCap = Slots;
+        bool multi;   // 2c: 조각마다 원본 텍스처 여러 장 (쪽 배열 안 씀)
         readonly List<PieceObj> pool = new List<PieceObj>();
         readonly Dictionary<int, Mesh> meshes = new Dictionary<int, Mesh>();
         readonly List<SpriteRenderer> hidden = new List<SpriteRenderer>();
@@ -246,7 +328,8 @@ namespace DecoRenderer
             }
             if (!Mod.Patched) { Log.Error("미러 그리기: 패치가 실패해 시작하지 않음"); return; }
             if (!ShaderBundle.Load()) { Log.Error("미러 그리기: " + ShaderBundle.Error); return; }
-            p.EnsureAtlas();
+            if (Mod.Settings.MultiTex) p.DisposeAtlas();   // 쪽 배열을 쓰지 않으면 VRAM에서 내린다
+            else p.EnsureAtlas();
             var go = new GameObject("DecoRenderer.Mirror");
             inst = go.AddComponent<MirrorRenderer>();
             try { inst.Init(p); }
@@ -281,6 +364,8 @@ namespace DecoRenderer
             var initSw = Stopwatch.StartNew();
             plan = p;
             verifyMode = Mod.Settings.Verify;
+            multi = Mod.Settings.MultiTex;
+            slotCap = Mathf.Clamp(Mod.Settings.MultiTexSlots, 1, Slots);
             if (!verifyMode) ShowOurs = true;
             n = p.Sort.DrawOrder.Count;
             int cap = Mathf.Max(1, n);
@@ -350,6 +435,12 @@ namespace DecoRenderer
             CameraCapture.Capture();
             BuildPieces();
             piecesDirty = false;
+            if (staticDirty.Count > 0)   // 2c: 조각 나누기가 정한 텍스처 자리 번호를 올린다
+            {
+                staticBuf.SetData(stat);
+                foreach (int k in staticDirty) staticDirtyFlag[k] = false;
+                staticDirty.Clear();
+            }
             Assign();
             ApplyShow();
             CollectRealTweens();
@@ -539,9 +630,11 @@ namespace DecoRenderer
             ref var c = ref cache[k];
             c.sprite = sp;
             var tex = sp.texture;
-            var atlas = plan.Atlas;
+            var atlas = multi ? null : plan.Atlas;
             Vector4 uvBase;
-            c.page = 0; c.tex = tex;
+            // 2c: page는 조각 안의 텍스처 자리 번호(BuildPieces가 정함). 같은 텍스처면 자리를 그대로 둔다(조각을 다시 나누지 않을 수 있다).
+            c.page = multi && ReferenceEquals(c.tex, tex) ? c.page : 0u;
+            c.tex = tex;
             // GPU가 이 텍스처를 감싸서 읽는 축(반복 타일이 쓰는 이미지면 게임이 Repeat로 둔다). 쪽 배열은 감쌀 수 없어 원본 텍스처로 그린다.
             c.wrap = (tex.wrapModeU == TextureWrapMode.Repeat ? DecoInst.WrapU : 0u) | (tex.wrapModeV == TextureWrapMode.Repeat ? DecoInst.WrapV : 0u);
             if (c.wrap == 0u && atlas != null && atlas.TryGet(tex, out var slot))
@@ -721,6 +814,9 @@ namespace DecoRenderer
         {
             prev.Clear(); prev.AddRange(pieces);
             pieces.Clear();
+            prevTex.Clear(); prevTex.AddRange(ptex);
+            ptex.Clear();
+            if (multi) { BuildPiecesMulti(); return; }
             var segs = plan.Sort.Segments;
             int segIdx = 0, segEnd = segs.Count > 0 ? segs[0].count : 0;
             long curKey = long.MinValue;
@@ -762,8 +858,64 @@ namespace DecoRenderer
                 var a = prev[i]; var b = pieces[i];
                 if (a.key != b.key || a.start != b.start || a.count != b.count || a.seg != b.seg || a.mask != b.mask) return false;
                 if (a.tex != b.tex && b.tex != null) return false;
+                if (a.texCount != b.texCount) return false;
+                for (int t = 0; t < b.texCount; t++) if (!ReferenceEquals(prevTex[a.texStart + t], ptex[b.texStart + t])) return false;
             }
             return true;
+        }
+
+        // 2c: 그리기 순서대로 보이는 장식을 훑어, 정렬 구간·마스크 대상이 같고 서로 다른 텍스처가 Slots장 이하인 동안 한 조각으로 묶는다.
+        // 장식마다 조각 안의 텍스처 자리 번호를 c.page(플래그의 쪽 번호 자리)에 두고, 바뀐 장식만 고정값을 고친다.
+        // 보이지 않는 장식은 아무 조각에나 붙는다(그리지 않음). 보이게 되면 ReadStatic이 다시 나누게 한다.
+        void BuildPiecesMulti()
+        {
+            var segs = plan.Sort.Segments;
+            int segIdx = 0, segEnd = segs.Count > 0 ? segs[0].count : 0;
+            bool open = false;
+            byte curMask = 0;
+            for (int k = 0; k < n; k++)
+            {
+                bool segStart = k == 0;
+                while (k >= segEnd && segIdx + 1 < segs.Count) { segIdx++; segEnd = segs[segIdx].start + segs[segIdx].count; segStart = true; }
+                if (segStart) open = false;
+                if (!vis[k])
+                {
+                    if (!open) { open = true; pieces.Add(new Piece { key = 0, start = k, count = 1, seg = segIdx, mask = curMask, texStart = ptex.Count }); }
+                    else Extend();
+                    continue;
+                }
+                ref var c = ref cache[k];
+                var cur = open ? pieces[pieces.Count - 1] : default;
+                int slot = -1;
+                if (open)
+                {
+                    if (cur.texCount == 0) { cur.mask = maskMode[k]; curMask = cur.mask; }   // 보이지 않는 장식만 있던 조각: 마스크를 이 장식에 맞춘다
+                    if (maskMode[k] == cur.mask)
+                    {
+                        for (int t = 0; t < cur.texCount; t++) if (ReferenceEquals(ptex[cur.texStart + t], c.tex)) { slot = t; break; }
+                        if (slot < 0 && cur.texCount < slotCap) { ptex.Add(c.tex); slot = cur.texCount++; }
+                    }
+                }
+                if (slot < 0)
+                {
+                    curMask = maskMode[k];
+                    pieces.Add(new Piece { key = 0, start = k, count = 1, seg = segIdx, mask = curMask, texStart = ptex.Count, texCount = 1 });
+                    ptex.Add(c.tex);
+                    slot = 0;
+                    open = true;
+                }
+                else
+                {
+                    cur.count++;
+                    pieces[pieces.Count - 1] = cur;
+                }
+                if (c.page != (uint)slot)
+                {
+                    c.page = (uint)slot;
+                    stat[k].flags = (stat[k].flags & ~(0xFFFFu << 8)) | ((uint)slot << 8);
+                    MarkStatic(k);
+                }
+            }
         }
 
         // 조각 i는 재질 ID가 i번째로 작은 렌더러가 그린다. 같은 정렬 키 안에서는 재질 ID 오름차순으로 그려지기 때문이다(1c에서 확인).
@@ -779,7 +931,7 @@ namespace DecoRenderer
                 var po = pool[i];
                 if (i >= pieces.Count) { po.go.SetActive(false); continue; }
                 var p = pieces[i];
-                if (p.tex == null) for (int j = i - 1; j >= 0 && p.tex == null; j--) { p.tex = pieces[j].tex; p.key = pieces[j].key; p.texel = pieces[j].texel; }
+                if (!multi && p.tex == null) for (int j = i - 1; j >= 0 && p.tex == null; j--) { p.tex = pieces[j].tex; p.key = pieces[j].key; p.texel = pieces[j].texel; }
                 var s = segs[p.seg];
                 po.go.SetActive(true);
                 po.go.layer = s.unityLayer;
@@ -795,14 +947,22 @@ namespace DecoRenderer
                 // 마스크 대상: Unity 스프라이트 마스크와 같은 비교(MaskProbe 실측). 안쪽 = 스텐실 ≥ 1, 바깥 = 스텐실 0.
                 mat.SetInt(idStencilComp, p.mask == 1 ? (int)CompareFunction.LessEqual : p.mask == 2 ? (int)CompareFunction.Greater : (int)CompareFunction.Always);
                 mat.SetInt(idStencilRef, p.mask != 0 ? 1 : 0);
-                if (p.tex != null && (p.key & SingleFlag) != 0)
+                bool single = !multi && p.tex != null && (p.key & SingleFlag) != 0;   // 쪽 배열 모드에서 쪽 배열에 없는 텍스처: 여러 장 경로를 한 장으로 쓴다
+                if (multi || single)
                 {
-                    mat.EnableKeyword("DECO_SINGLE");
-                    mat.SetTexture("_DecoTex", p.tex);
+                    mat.EnableKeyword("DECO_MULTI");
+                    for (int t = 0; t < Slots; t++)
+                    {
+                        var tx = multi ? (t < p.texCount ? ptex[p.texStart + t] : null) : (t == 0 ? p.tex : null);
+                        if (tx == null) tx = Texture2D.whiteTexture;   // 빈 자리(그리지 않음)
+                        mat.SetTexture(idSlotTex[t], tx);
+                        slotTexels[t] = new Vector4(1f / tx.width, 1f / tx.height, tx.width, tx.height);
+                    }
+                    mat.SetVectorArray(idSlotTexels, slotTexels);
                 }
                 else
                 {
-                    mat.DisableKeyword("DECO_SINGLE");
+                    mat.DisableKeyword("DECO_MULTI");
                     if (atlas != null && atlas.Arrays.Count > 0) mat.SetTexture("_DecoAtlas", atlas.Arrays[(int)Mathf.Clamp(p.key, 0, atlas.Arrays.Count - 1)]);
                 }
             }

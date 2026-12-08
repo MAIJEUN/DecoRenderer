@@ -73,6 +73,7 @@ namespace DecoRenderer
             if (m != (int)s.Mode) s.Mode = (UpperMode)m;
             s.Tiles = GUILayout.Toggle(s.Tiles, " 켬 판에 타일도 끄기 (타일 + 타일 모양 오브젝트 장식. 진짜 타일의 위치·이동은 그대로)");
             s.Abba = GUILayout.Toggle(s.Abba, " 판마다 자동으로 끔·켬·켬·끔 (같은 맵을 4판씩)");
+            s.MultiTex = GUILayout.Toggle(s.MultiTex, " 조각마다 원본 텍스처 여러 장 (끄면 쪽 배열: 텍스처를 VRAM에 한 벌 더 둠, 다음 판부터)");
             s.FixMaterialLeak = GUILayout.Toggle(s.FixMaterialLeak, " 게임 재질 누수 고침 (레벨을 불러올 때마다 장식 재질이 쌓여 점점 느려지는 것을 막음)");
             s.LogFps = GUILayout.Toggle(s.LogFps, " 판마다 FPS 기록 (Mods/DecoRenderer/fps-log)");
             string onName = Session.Label(s.Mode, s.Tiles);

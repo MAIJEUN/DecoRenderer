@@ -58,6 +58,14 @@ namespace DecoRenderer
             if (manager == null || manager.allDecorations == null) return;
             var all = manager.allDecorations;
             totalCount = all.Count;
+            // 끄는 것이 없는 판(끔 판·미러 판): 끌 장식을 고르지 않는다. 장식마다 제외 이유를 세면 수만 개 맵에서 곡 첫 프레임이 끊긴다(Arche 약 60ms).
+            if (mode == UpperMode.Off && !tileObjects)
+            {
+                foreach (var d in all) if (d is scrVisualDecoration) visualCount++;
+                LastBreakdown = "끄는 것 없음(이유는 세지 않음)";
+                keep.Clear();
+                return;
+            }
 
             // 다른 장식의 히트박스가 "장식"을 감지할 때 쓰는 충돌체의 주인은 위치가 판정에 쓰이므로 뺀다.
             var detected = new HashSet<scrDecoration>();

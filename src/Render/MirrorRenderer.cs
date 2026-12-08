@@ -320,7 +320,10 @@ namespace DecoRenderer
                 Log.Info($"미러 그리기 안 함(자동 판정): {SkipReason}, 원래 경로로 둠");
                 return;
             }
+            var staleSw = Stopwatch.StartNew();
             var stale = p.Stale();
+            double staleMs = staleSw.Elapsed.TotalMilliseconds;
+            if (staleMs > 10) Log.Info($"미러: 계획 이후 바뀜 검사 {staleMs:0}ms");
             if (stale != null)
             {
                 p.Expired = true;
@@ -421,6 +424,7 @@ namespace DecoRenderer
                 for (int tr = 0; tr < TR; tr++) { float val = ReadCs(v, tr); trk[b + tr] = new TrackCell(val, 0f, val, -1); }
                 ReadStatic(k);
             }
+            double tRead = initSw.Elapsed.TotalMilliseconds;
             trackBuf.SetData(trk);
             staticBuf.SetData(stat);
             keep = new List<scrDecoration>();
@@ -444,10 +448,11 @@ namespace DecoRenderer
                 foreach (int k in staticDirty) staticDirtyFlag[k] = false;
                 staticDirty.Clear();
             }
+            double tPieces = initSw.Elapsed.TotalMilliseconds;
             Assign();
             ApplyShow();
             CollectRealTweens();
-            Log.Info($"미러 그리기 시작(1g): 장식 {n}, 구간 {p.Sort.Segments.Count}, 조각 {pieces.Count}, 이어받은 원래 트윈 {realTweens.Count}, 모드 {(verifyMode ? "상태 비교(원래 실행도 함)" : "단독")}, 색 공간 {QualitySettings.activeColorSpace}, 준비 {initSw.Elapsed.TotalMilliseconds:0}ms");
+            Log.Info($"미러 그리기 시작(1g): 장식 {n}, 구간 {p.Sort.Segments.Count}, 조각 {pieces.Count}, 이어받은 원래 트윈 {realTweens.Count}, 모드 {(verifyMode ? "상태 비교(원래 실행도 함)" : "단독")}, 색 공간 {QualitySettings.activeColorSpace}, 준비 {initSw.Elapsed.TotalMilliseconds:0}ms (장식 상태 읽기 {tRead:0}, 조각 나누기까지 {tPieces - tRead:0}, 붙이기·숨기기·트윈 {initSw.Elapsed.TotalMilliseconds - tPieces:0})");
         }
 
         void ApplyShow() => SetShow(ShowOurs);

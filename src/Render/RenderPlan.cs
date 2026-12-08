@@ -133,6 +133,24 @@ namespace DecoRenderer
         {
             h.Patch(HarmonyLib.AccessTools.Method(typeof(scrDecorationManager), nameof(scrDecorationManager.FinishUpdateDecorations)),
                 postfix: new HarmonyLib.HarmonyMethod(typeof(RenderPlan), nameof(LoadedPostfix)));
+            var play = HarmonyLib.AccessTools.Method(typeof(scnEditor), nameof(scnEditor.Play));
+            if (play != null) h.Patch(play, postfix: new HarmonyLib.HarmonyMethod(typeof(RenderPlan), nameof(EditorPlayPostfix)));
+        }
+
+        // 편집기에서 플레이를 누른 직후. 게임이 이 프레임에서 레벨을 다시 준비하느라 원래 오래 멈추므로, 계획도 여기서 만든다.
+        // 그러지 않으면 곡 첫 프레임(Session.Begin)에서 만들게 되어 곡 시작이 끊긴다(Arche 745ms). 판 시작 때 계획이 맞지 않으면 그때 다시 만든다.
+        static void EditorPlayPostfix()
+        {
+            try
+            {
+                if (!Mod.Settings.PlanLog && !Mod.Settings.Mirror) return;
+                var m = scrDecorationManager.instance;
+                if (m == null || m.allDecorations == null || m.allDecorations.Count == 0) return;
+                if (Current != null && Current.Valid) return;
+                Log.Info("편집기 플레이: 계획을 만든다");
+                Run(Session.LevelName());
+            }
+            catch (Exception e) { Log.Error("편집기 플레이 뒤 계획", e); }
         }
 
         // 맵을 다 불러온 직후(장식·이벤트가 다 만들어진 뒤). 편집기에서는 하지 않는다.

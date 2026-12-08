@@ -152,11 +152,15 @@ namespace DecoRenderer
             startedAt = DateTime.Now;
             count = 0;
             active = true;
+            var beginSw = System.Diagnostics.Stopwatch.StartNew();
+            double tPlan = 0, tMirror = 0;
             // 계획은 맵을 불러올 때 만든다. 모드를 중간에 켰거나 맵이 바뀌었으면 여기서 만든다.
             if ((Mod.Settings.PlanLog || mirror) && (RenderPlan.Current == null || !RenderPlan.Current.Valid)) RenderPlan.Run(level);
+            tPlan = beginSw.Elapsed.TotalMilliseconds;
             if (mirror)
             {
                 MirrorRenderer.Start(RenderPlan.Current);
+                tMirror = beginSw.Elapsed.TotalMilliseconds - tPlan;
                 if (!MirrorRenderer.Running) label = "MirrorOff";   // 자동 판정·시작 실패로 원래 경로: 기록에서 구분
             }
             UpperBound.Begin(mode, tilesOff, out ownedCount, out totalVisual, out totalDecos);
@@ -165,6 +169,7 @@ namespace DecoRenderer
             Log.Info($"판 시작: {level} 방식={label} 끈 장식={ownedCount}/{totalVisual}(이미지)/{totalDecos}(전체)"
                 + (tilesOff ? $" 끈 타일 렌더러={tilesHidden} (타일 {floorCount}개) 끈 타일 오브젝트={UpperBound.TileObjectCount}" : ""));
             Log.Info("안 끈 장식: " + UpperBound.LastBreakdown);
+            Log.Info($"판 시작 처리 시간: 계획 {tPlan:0}ms, 미러 시작 {tMirror:0}ms, 전체 {beginSw.Elapsed.TotalMilliseconds:0}ms");
         }
 
         public static void Abort()

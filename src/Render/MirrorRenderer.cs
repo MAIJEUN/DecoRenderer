@@ -28,6 +28,8 @@ namespace DecoRenderer
         public static string VerifyStatus = "";
         /// <summary>설정 창이 그릴 때만 만든다(곡 중 문자열 할당을 피함).</summary>
         public static string Status => inst != null ? inst.StatusText() : "";
+        /// <summary>DiagHitch용: 마지막 프레임의 미러 LateUpdate 시간(ms). 미러가 없으면 0.</summary>
+        public static double LastTickMs;
 
         /// <summary>조사용(MCP invoke): 조각 렌더러를 켜고 끈다. 원래 렌더러는 그대로 꺼 둔다.</summary>
         public static string DiagPieces(bool on)
@@ -348,6 +350,7 @@ namespace DecoRenderer
             inst = null;
             if (reason != null) Log.Info("미러 그리기 멈춤: " + reason + " → 원래 경로");
             m.Shutdown(handOff);
+            LastTickMs = 0;
             Destroy(go);
         }
 
@@ -502,6 +505,7 @@ namespace DecoRenderer
             cs.Dispatch(kEval, (n + 63) / 64, 1, 1);
             sw.Stop();
             double ms = sw.Elapsed.TotalMilliseconds;
+            LastTickMs = ms;
             msSum += ms;
             if (ms > msMax) msMax = ms;
             if (verifyMode && Mod.Settings.Verify && ++verifyFrames >= 60 && !readbackPending) { verifyFrames = 0; Verify(); }

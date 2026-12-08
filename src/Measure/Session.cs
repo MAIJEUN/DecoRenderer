@@ -15,6 +15,7 @@ namespace DecoRenderer
     internal static class Session
     {
         static bool active;
+        internal static bool Active => active;
         static UpperMode mode;
         static bool tilesOff;
         static string label;

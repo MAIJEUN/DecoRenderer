@@ -168,7 +168,7 @@ namespace DecoRenderer
                     var info = HarmonyLib.Harmony.GetPatchInfo(m);
                     if (info == null) continue;
                     foreach (var owner in info.Owners)
-                        if (owner != Mod.Id) ForeignPatches.Add(m.DeclaringType.Name + "." + m.Name + " (" + owner + ")");
+                        if (owner != Mod.Id && owner != DiagHitch.HarmonyId) ForeignPatches.Add(m.DeclaringType.Name + "." + m.Name + " (" + owner + ")");
                 }
             }
             catch (Exception e) { Log.Error("패치 목록 검사", e); }

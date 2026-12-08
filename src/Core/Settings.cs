@@ -45,7 +45,7 @@ namespace DecoRenderer
         /// <summary>1d 상태 비교: 원래 장식 계산도 함께 돌리고 GPU 결과·CPU 식·실제 행렬을 비교한다.</summary>
         public bool Verify = false;
         /// <summary>1g 자동 판정: 맡을 장식이 이보다 적은 맵은 미러를 쓰지 않고 원래 경로로 둔다(0이면 항상 씀).</summary>
-        public int MirrorMinOwned = 1000;
+        public int MirrorMinOwned = 500;
         /// <summary>게임의 재질 누수 고침: 장식이 파괴될 때 게임이 남기는 메시 렌더러 재질을 지운다.</summary>
         public bool FixMaterialLeak = true;
 
